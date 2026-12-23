@@ -111,3 +111,22 @@ at that tick (including the first command issued by the resumed auto policy).
 Different choices change pressure, energy and longer-lived effects rather than
 only changing text. These deterministic examples are not claims of universal
 scenario balance. The desktop was type-checked, not visually playtested.
+
+## Milestone 8 (0.8)
+
+Local verification: 69 engine/presentation tests passed (64 previous,
+three map geometry tests, two PCM generation tests) and one headless Bevy
+client integration test passed. The latter drives the real ECS update chain:
+select Academy, set difficulty, launch, focus and complete tutorial commands,
+step, enter replay, verify interventions do not modify the live journal,
+return live, resume without applying an edited menu draft, select a map world,
+zoom and fit. The audio-free and audio-enabled client configurations
+type-check, and formatting passes.
+
+The save format and simulation ruleset remain unchanged. CI also checks
+the optional audio build and exercises the desktop interaction test. Local
+audio type-check used the installed ALSA runtime library through temporary
+pkg-config metadata; CI installs the standard development package.
+Actual window rendering, text fit on physical displays and audio output
+were not playtested because the local environment has no graphical display
+or sound device. The audio feature is optional and the layout is fixed-size.

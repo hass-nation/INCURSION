@@ -2,7 +2,7 @@
 
 **Every reality has a fault line.** An original strategy simulation about an interdimensional authority trying to keep interconnected realities alive.
 
-INCURSION 0.7 adds selectable narrative campaigns, a guided Academy, procedural objectives, consequential crises and six endings atop the warfare and multi-layer deterministic simulation. Universes drift out of alignment, shared links accumulate pressure, and a dying universe can send destructive shocks through its neighbours. Limited energy forces you to choose which connections to sever and which realities to stabilise.
+INCURSION 0.8 adds an interactive command deck, campaign selection, a navigable multiverse map, animated dimensional hazards and an optional original synthesized soundscape atop the deterministic narrative, warfare and physics simulation. Universes drift out of alignment, shared links accumulate pressure, and a dying universe can send destructive shocks through its neighbours. Limited energy forces you to choose which connections to sever and which realities to stabilise.
 
 ## Run
 
@@ -28,7 +28,13 @@ For the desktop client, install the platform dependencies described in the [Bevy
 cargo run --release --features client --bin incursion
 ```
 
-The desktop starts paused in Fracture, with warfare, timeline dynamics, research and autonomous civilisations enabled. Press O before starting to choose Academy, Sandbox, Exodus or Cold War. Headless `observe` and `defend` retain the original physics-only rules; `civilisations` enables self-governing factions, while `council` combines them with the forecasting intervention policy. The new `frontier` mode runs autonomous research and surveys; `director` adds global forecasting interventions. `timeline` runs the 150-tick dynamic-graph campaign without global player actions; `campaign` activates the forecasting controller. The optional `warfare` mode observes autonomous military factions; `warfront` adds the Authority forecasting policy. The map shows interconnected realities (diamonds), live coupling (lines), and a command panel with the selected reality, connection, and latest event.
+For original ambient audio and event cues, use `--features client-audio` instead (Linux also requires `libasound2-dev`).
+
+The desktop opens to the campaign menu. Choose Academy to learn the controls, Fracture for a resonance crisis, Exodus for evacuation, Cold War for territorial conflict, or Sandbox for open survival. Choose the difficulty, seed, universe count and compatible warfare mode before launching. The campaign starts paused.
+
+Left-click a reality or connection to select it; right-drag to pan, scroll to zoom, and click **Fit map** to reset the viewport. The eight tabs expose physics, civilisation, research, timelines, intelligence, genealogy, warfare and campaign information. The contextual command row and run/step/save/replay controls use the same validated commands as the keyboard. Press F10 or Escape to open the pause menu (Escape returns to live when in replay).
+
+Headless CLI modes and save/replay behavior are unchanged. See [client architecture and controls](docs/client.md) for the presentation layer and [verification](docs/verification.md) for test status.
 
 | Key | Action |
 |---|---|
@@ -51,7 +57,7 @@ The desktop starts paused in Fracture, with warfare, timeline dynamics, research
 | R | Restart the same seeded campaign |
 | F5 / F9 | Save / load live campaign |
 | [ / ] | Move five ticks in read-only replay |
-| Esc | Return to live campaign |
+| Esc / F10 | Return to live from replay (Esc), otherwise pause menu; F10 always opens menu |
 | Y | Cycle difficulty before any ticks or commands |
 | T | Toggle warfare before any ticks or commands (compatible scenarios) |
 | O | Cycle scenario before any ticks or commands |
@@ -61,7 +67,7 @@ The desktop starts paused in Fracture, with warfare, timeline dynamics, research
 | V | Deploy half the selected owned garrison along selected link (8 energy) |
 | 1 / 2 / 3 | Peace / Alliance / War with selected faction (15 energy) |
 
-Blue/green realities are healthy; redder ones are unstable; grey ones are collapsed. Orange/red connections indicate high pressure; gold highlights the selected connection. The campaign ends at tick 150 or earlier on population defeat.
+Cyan/green realities are healthy; redder ones are unstable; grey ones are collapsed. Orange/red connections indicate high pressure; gold highlights the selected connection. The campaign ends at tick 150 or earlier on population defeat.
 
 ## Code map
 
@@ -76,7 +82,10 @@ Blue/green realities are healthy; redder ones are unstable; grey ones are collap
 - `src/generation.rs`: SplitMix64 procedural generation and connected topology.
 - `src/simulation.rs`: tick, interventions, event stream and collapse propagation.
 - `src/bin/cli.rs`: repeatable observe/defend experiments.
-- `src/bin/client.rs`: Bevy presentation, command controls and fixed-period tick timer.
+- `src/bin/client.rs`: Bevy session, authoritative command dispatch and tick timer.
+- `src/bin/client/{deck,effects,audio}.rs`: mouse command deck, visual effects and optional playback.
+- `src/presentation.rs`: tested viewport projection, clipping and picking.
+- `src/soundscape.rs`: original deterministic PCM synthesis.
 - `tests/engine.rs`: deterministic and invariant-based integration tests.
 - `docs/architecture.md`: simulation contract and limitations.
 
@@ -84,7 +93,7 @@ No third-party fictional universes or characters are used. Bevy is an optional d
 
 ## Milestone boundary
 
-No multi-faction elections, individual ship simulation, audio, online services or 3D assets yet. Military diplomacy is bilateral and distinct from representative civilisation trade agreements. Economic units and balance parameters are fictional gameplay abstractions. The map uses generated abstract markers. Future work should add balancing across many seeds and a longer strategy campaign.
+No multi-faction elections, individual ship simulation, online services or 3D assets yet. Military diplomacy is bilateral and distinct from representative civilisation trade agreements. Economic units and balance parameters are fictional gameplay abstractions. The desktop uses original procedural 2D art and a fixed 1280 × 800 logical canvas. Future work should add balancing across many seeds and a longer strategy campaign.
 
 ## Autonomous civilisations
 
