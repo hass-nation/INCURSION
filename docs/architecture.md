@@ -1,0 +1,42 @@
+# Architecture and simulation contract
+
+## Determinism boundary
+
+The renderer and real-time clock are outside the authoritative simulation. Starting from the same seed, universe count and ordered intervention sequence produces equal integer state after equal tick counts. The command UI may run multiple ticks after a slow frame; timing in a human play session is not a replay format. The bounded event log holds the most recent 256 events, not a complete journal.
+
+## State
+
+A universe has a stable contiguous ID, integer 2D position, circular phase in [0,999], drift, stability in [0,1000], population in millions, and terminal collapsed flag. The graph is an undirected collection of sorted unique links with positive coupling weights in [1,1000], pressure in [0,1000], separation state and adjacency indices. The constructor validates the connected topology, bounds, IDs and link invariants. Separation does not reorder edges or IDs.
+
+Generation uses SplitMix64 wrapping arithmetic with explicit integer coordinate distributions. Every node after the first connects to its nearest previous node, giving a spanning backbone. Two nearest-neighbour chords per node add local density; pairs are deduplicated and sorted. Coupling decreases with squared distance and is clamped. One seeded link begins in convergence. Generation is quadratic (plus per-node sorting); supported size is 2–256. No floating-point values enter authoritative state.
+
+## Tick sequence
+
+1. Replenish three energy, capped at 150; advance each living universe's phase modulo 1000.
+2. For each surviving unseparated link, compute circular phase distance d, fragility f = floor((2000 - stability_a - stability_b)/85), and pressure change = trunc((260-d)*weight/5000) + f - 12. Clamp pressure to [0,1000].
+3. Stage is quiet (0–299), anomaly (300–499), contact (500–699), convergence (700–899), critical (900–1000). Damage to each endpoint is base stage damage (0,2,6,14,35 respectively) multiplied by ceil(weight/250). Record changes.
+4. Accumulate all incident damage from the same state snapshot before applying it. Universes without damage regain three stability, capped at 1000.
+5. Find all newly zero-stability universes, mark them collapsed together and count population lost once.
+6. For each collapsed frontier node, each unseparated incident link to a still-living universe transfers shock floor(300*weight/1000) + floor(pressure/5), then pressure is cleared. Aggregate shocks across all sources before applying damage. Repeat wave detection until no further collapse occurs. A collapsed endpoint cannot emit again. Work per cascade is bounded by at most V frontiers and each edge is visited at most twice, plus the frontier scan.
+
+Worst-case tick complexity is O(E + V²) due to frontier scans, with O(E+V) temporary and persistent state beyond event capacity. No recursive stack growth. A world with no living universes stops advancing.
+
+## Player actions
+
+Interventions are validated before energy or state mutation. Stabilisation restores up to 220 stability and cannot revive a universe. Separation permanently disables an active (non-quiet) link, cancelling further pressure and shock across it. Invalid or unaffordable commands are atomic no-ops.
+
+## Verification plan
+
+Integration tests assert equal replay state, generation constraints, graph validation, pressure thresholds and dissipation, multi-wave collapse, intervention rollback, severed-link insulation, bounded telemetry and population conservation under multiple seeds. CI runs the headless tests and both CLI policies and separately type-checks the Bevy client. Graphical playtesting remains a manual verification requirement; CI does not assert appearance or GPU support.
+
+## Technical references
+
+- [Bevy 0.15.3 API](https://docs.rs/bevy/0.15.3/bevy/)
+- [Bevy getting started](https://bevy.org/learn/quick-start/getting-started/setup/)
+- [Rust integer operations](https://doc.rust-lang.org/std/primitive.u64.html)
+
+All narrative terms, constants and mechanics are original design choices for this fictional simulation.
+
+## CLI intervention baseline
+
+The optional defend policy evaluates doing nothing and every eligible separation or stabilisation. For each candidate it copies the authoritative world, executes the intervention and forecasts 20 steps with no further actions. The highest-scoring action is chosen only if it improves the no-action forecast. Its score prioritises population loss, living realities, stability, and remaining energy. This is an intentionally simple receding-horizon baseline, not an optimal strategy or a guarantee of improvement on every seed.

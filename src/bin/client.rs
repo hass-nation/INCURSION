@@ -1,0 +1,273 @@
+use bevy::prelude::*;
+use bevy::window::WindowResolution;
+use incursion::{generate, Intervention, Simulation, Stage};
+
+const SEED: u64 = 42;
+const COUNT: usize = 16;
+
+#[derive(Resource)]
+struct Session {
+    sim: Simulation,
+    selected: usize,
+    edge_cursor: usize,
+    running: bool,
+    timer: Timer,
+    message: String,
+}
+
+impl Session {
+    fn new() -> Self {
+        Self {
+            sim: Simulation::new(generate(SEED, COUNT).expect("valid campaign settings")),
+            selected: 0,
+            edge_cursor: 0,
+            running: false,
+            timer: Timer::from_seconds(0.55, TimerMode::Repeating),
+            message: "Campaign ready. Press Space to run.".into(),
+        }
+    }
+    fn target_link(&self) -> usize {
+        let links = self.sim.graph().incident_links(self.selected).unwrap();
+        links[self.edge_cursor % links.len()]
+    }
+}
+#[derive(Component)]
+struct Reality(usize);
+#[derive(Component)]
+struct RealityLabel(usize);
+#[derive(Component)]
+struct Connection(usize);
+#[derive(Component)]
+struct Hud;
+
+fn main() {
+    App::new()
+        .insert_resource(ClearColor(Color::srgb(0.028, 0.043, 0.075)))
+        .insert_resource(Session::new())
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "INCURSION // Dimensional Authority".into(),
+                resolution: WindowResolution::new(1280.0, 800.0),
+                resizable: false,
+                ..default()
+            }),
+            ..default()
+        }))
+        .add_systems(Startup, setup)
+        .add_systems(Update, (input, advance, redraw).chain())
+        .run();
+}
+
+fn location(u: &incursion::Universe) -> Vec2 {
+    Vec2::new(
+        u.position[0] as f32 * 0.42 - 190.0,
+        u.position[1] as f32 * 0.29 + 10.0,
+    )
+}
+fn setup(mut commands: Commands, session: Res<Session>) {
+    commands.spawn(Camera2d);
+    let graph = session.sim.graph();
+    for (idx, edge) in graph.links().iter().enumerate() {
+        let a = location(&graph.universes()[edge.a]);
+        let b = location(&graph.universes()[edge.b]);
+        let offset = b - a;
+        let center = (a + b) / 2.0;
+        commands.spawn((
+            Connection(idx),
+            Sprite::from_color(
+                Color::srgb(0.15, 0.26, 0.35),
+                Vec2::new(offset.length(), 2.0),
+            ),
+            Transform::from_xyz(center.x, center.y, 0.0)
+                .with_rotation(Quat::from_rotation_z(offset.y.atan2(offset.x))),
+        ));
+    }
+    for u in graph.universes() {
+        let p = location(u);
+        commands.spawn((
+            Reality(u.id),
+            Sprite::from_color(Color::WHITE, Vec2::splat(21.0)),
+            Transform::from_xyz(p.x, p.y, 2.0)
+                .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_4)),
+        ));
+        commands.spawn((
+            RealityLabel(u.id),
+            Text2d::new(format!("{:02}", u.id)),
+            TextFont {
+                font_size: 13.0,
+                ..default()
+            },
+            TextColor(Color::srgb(0.85, 0.93, 1.0)),
+            Transform::from_xyz(p.x, p.y - 24.0, 3.0),
+        ));
+    }
+    commands.spawn((
+        Sprite::from_color(Color::srgb(0.055, 0.083, 0.13), Vec2::new(370.0, 690.0)),
+        Transform::from_xyz(435.0, 0.0, -1.0),
+    ));
+    commands.spawn((
+        Text2d::new("I N C U R S I O N"),
+        TextFont {
+            font_size: 28.0,
+            ..default()
+        },
+        TextColor(Color::srgb(0.79, 0.93, 1.0)),
+        Transform::from_xyz(-205.0, 345.0, 3.0),
+    ));
+    commands.spawn((
+        Hud,
+        Text2d::new(""),
+        TextFont {
+            font_size: 16.0,
+            ..default()
+        },
+        TextColor(Color::srgb(0.83, 0.91, 0.98)),
+        Transform::from_xyz(435.0, 15.0, 3.0),
+    ));
+    commands.spawn((
+        Text2d::new("Space  Run/Pause     N  Single tick     Left/Right  Reality     Tab  Link\nS  Stabilise (28)     D  Separate (60)     R  Restart seeded campaign"),
+        TextFont { font_size: 17.0, ..default() },
+        TextColor(Color::srgb(0.69, 0.83, 0.9)),
+        Transform::from_xyz(-205.0, -344.0, 3.0),
+    ));
+}
+
+fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
+    if keys.just_pressed(KeyCode::KeyR) {
+        *session = Session::new();
+        return;
+    }
+    if keys.just_pressed(KeyCode::Space) {
+        session.running = !session.running;
+    }
+    if keys.just_pressed(KeyCode::ArrowRight) {
+        session.selected = (session.selected + 1) % COUNT;
+        session.edge_cursor = 0;
+    }
+    if keys.just_pressed(KeyCode::ArrowLeft) {
+        session.selected = (session.selected + COUNT - 1) % COUNT;
+        session.edge_cursor = 0;
+    }
+    if keys.just_pressed(KeyCode::Tab) {
+        let len = session
+            .sim
+            .graph()
+            .incident_links(session.selected)
+            .unwrap()
+            .len();
+        session.edge_cursor = (session.edge_cursor + 1) % len;
+    }
+    let action = if keys.just_pressed(KeyCode::KeyS) {
+        Some(Intervention::Stabilise(session.selected))
+    } else if keys.just_pressed(KeyCode::KeyD) {
+        Some(Intervention::Separate(session.target_link()))
+    } else {
+        None
+    };
+    if let Some(action) = action {
+        session.message = match session.sim.intervene(action) {
+            Ok(()) => "Intervention successful.".into(),
+            Err(error) => format!("Rejected: {error:?}"),
+        };
+    }
+    if keys.just_pressed(KeyCode::KeyN) && !session.running {
+        session.sim.step();
+    }
+}
+
+fn advance(time: Res<Time>, mut session: ResMut<Session>) {
+    if !session.running {
+        return;
+    }
+    session.timer.tick(time.delta());
+    let elapsed = session.timer.times_finished_this_tick();
+    for _ in 0..elapsed {
+        session.sim.step();
+    }
+    if session.sim.living() == 0 {
+        session.running = false;
+        session.message = "Campaign lost. Press R to restart.".into();
+    }
+}
+fn redraw(
+    session: Res<Session>,
+    mut nodes: Query<(&Reality, &mut Sprite), Without<Connection>>,
+    mut connections: Query<(&Connection, &mut Sprite), Without<Reality>>,
+    mut labels: Query<(&RealityLabel, &mut TextColor)>,
+    mut hud: Query<&mut Text2d, (With<Hud>, Without<RealityLabel>)>,
+) {
+    let graph = session.sim.graph();
+    let edge_idx = session.target_link();
+    for (node, mut sprite) in &mut nodes {
+        let u = &graph.universes()[node.0];
+        let ratio = f32::from(u.stability) / 1000.0;
+        sprite.color = if u.collapsed {
+            Color::srgb(0.21, 0.22, 0.26)
+        } else {
+            Color::srgb(1.0 - ratio * 0.7, 0.23 + ratio * 0.6, 0.3 + ratio * 0.6)
+        };
+        sprite.custom_size = Some(Vec2::splat(if node.0 == session.selected {
+            32.0
+        } else {
+            21.0
+        }));
+    }
+    for (label, mut color) in &mut labels {
+        color.0 = if label.0 == session.selected {
+            Color::srgb(1.0, 0.9, 0.45)
+        } else {
+            Color::srgb(0.78, 0.88, 0.96)
+        };
+    }
+    for (connection, mut sprite) in &mut connections {
+        let l = &graph.links()[connection.0];
+        sprite.color = if l.separated
+            || graph.universes()[l.a].collapsed
+            || graph.universes()[l.b].collapsed
+        {
+            Color::srgb(0.10, 0.13, 0.17)
+        } else if connection.0 == edge_idx {
+            Color::srgb(0.99, 0.85, 0.4)
+        } else {
+            match l.stage() {
+                Stage::Quiet => Color::srgb(0.12, 0.24, 0.34),
+                Stage::Anomaly => Color::srgb(0.23, 0.65, 0.75),
+                Stage::Contact => Color::srgb(0.9, 0.65, 0.25),
+                Stage::Convergence => Color::srgb(1.0, 0.35, 0.2),
+                Stage::Critical => Color::srgb(1.0, 0.13, 0.27),
+            }
+        };
+        if let Some(size) = &mut sprite.custom_size {
+            size.y = if connection.0 == edge_idx { 4.0 } else { 2.0 };
+        }
+    }
+    let u = &graph.universes()[session.selected];
+    let l = &graph.links()[edge_idx];
+    let status = if session.running { "RUNNING" } else { "PAUSED" };
+    let latest = session
+        .sim
+        .events()
+        .back()
+        .map(|e| match e {
+            incursion::Event::Collapsed { universe, wave } => {
+                format!("Reality {universe} lost / wave {wave}")
+            }
+            incursion::Event::Shock { from, to, damage } => {
+                format!("Shock {from}->{to}: -{damage}")
+            }
+            incursion::Event::StageChanged { link, to, .. } => format!("Link {link}: {to:?}"),
+            incursion::Event::Stabilised { universe } => format!("Reality {universe} stabilised"),
+            incursion::Event::Separated { link } => format!("Link {link} separated"),
+        })
+        .unwrap_or_else(|| "No events recorded".into());
+    for mut text in &mut hud {
+        **text = format!(
+            "COMMAND TELEMETRY\n\n{} / TICK {:04}\nEnergy: {} / 150\nRealities: {} / {}\nIncursions: {}\nLost: {} million\n\nSELECTED REALITY\n{}\nStability: {} / 1000\nPhase: {}  Drift: {:+}\nPopulation: {} million\n{}\n\nSELECTED CONNECTION\n{} <-> {}\nCoupling: {} / 1000\nPressure: {} / 1000\n{}\n\nLATEST EVENT\n{}\n\n{}",
+            status, session.sim.tick(), session.sim.energy(), session.sim.living(), COUNT,
+            session.sim.active_incursions(), session.sim.lost_millions(), u.name, u.stability,
+            u.phase, u.drift, u.population_millions, if u.collapsed { "COLLAPSED" } else { "LIVE" },
+            l.a, l.b, l.weight, l.pressure, if l.separated { "SEPARATED".into() } else { format!("{:?}", l.stage()) },
+            latest, if session.message.len() > 43 { "Campaign ready. Select a reality." } else { &session.message }
+        );
+    }
+}
