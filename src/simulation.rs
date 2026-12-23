@@ -1,6 +1,7 @@
 use crate::{
-    CivilEvent, Civilisations, Graph, Stage, UniverseId, AID_COST, MAX_PRESSURE, MAX_STABILITY,
-    MEDIATE_COST,
+    CivilEvent, Civilisations, Graph, Research, ResearchError, ResearchEvent, Stage, Technology,
+    UniverseId, AID_COST, EXPEDITION_COST, MAX_PRESSURE, MAX_STABILITY, MEDIATE_COST,
+    RESEARCH_GRANT_COST,
 };
 use std::collections::VecDeque;
 
@@ -11,6 +12,7 @@ pub const SEPARATE_COST: u32 = 60;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     Civil(CivilEvent),
+    Research(ResearchEvent),
     StageChanged {
         link: usize,
         from: Stage,
@@ -38,6 +40,10 @@ pub enum Intervention {
     Separate(usize),
     Aid(UniverseId),
     Mediate(usize),
+    DirectResearch(UniverseId, Technology),
+    AutoResearch(UniverseId),
+    FundResearch(UniverseId),
+    LaunchExpedition(UniverseId, usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +52,7 @@ pub enum ActionError {
     InactiveTarget,
     InsufficientEnergy,
     CivilisationsDisabled,
+    Research(ResearchError),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +63,7 @@ pub struct Simulation {
     lost_millions: u64,
     events: VecDeque<Event>,
     civilisations: Option<Civilisations>,
+    research: Option<Research>,
 }
 
 impl Simulation {
@@ -73,6 +81,7 @@ impl Simulation {
             lost_millions,
             events: VecDeque::new(),
             civilisations: None,
+            research: None,
         }
     }
     /// Enable the political/economic layer while retaining the same physics.
@@ -82,6 +91,15 @@ impl Simulation {
         sim.civilisations = Some(civic);
         sim
     }
+    pub fn with_research(graph: Graph) -> Self {
+        let research = Research::new(&graph);
+        let mut sim = Self::with_civilisations(graph);
+        sim.research = Some(research);
+        sim
+    }
+    pub fn research(&self) -> Option<&Research> {
+        self.research.as_ref()
+    }
     pub fn civilisations(&self) -> Option<&Civilisations> {
         self.civilisations.as_ref()
     }
@@ -90,6 +108,12 @@ impl Simulation {
             let events = c.close_inactive(&self.graph);
             for e in events {
                 self.log(Event::Civil(e));
+            }
+        }
+        if let (Some(r), Some(c)) = (&mut self.research, &self.civilisations) {
+            let events = r.cancel_inactive(&self.graph, c, self.tick);
+            for e in events {
+                self.log(Event::Research(e));
             }
         }
     }
@@ -127,6 +151,56 @@ impl Simulation {
     /// Atomic checks before mutation; a rejected intervention leaves the entire state unchanged.
     pub fn intervene(&mut self, action: Intervention) -> Result<(), ActionError> {
         let event = match action {
+            Intervention::AutoResearch(id) => {
+                let r = self
+                    .research
+                    .as_mut()
+                    .ok_or(ActionError::Research(ResearchError::ResearchDisabled))?;
+                Event::Research(
+                    r.automatic(&self.graph, id)
+                        .map_err(ActionError::Research)?,
+                )
+            }
+            Intervention::DirectResearch(id, tech) => {
+                let r = self
+                    .research
+                    .as_mut()
+                    .ok_or(ActionError::Research(ResearchError::ResearchDisabled))?;
+                Event::Research(
+                    r.direct(&self.graph, id, tech)
+                        .map_err(ActionError::Research)?,
+                )
+            }
+            Intervention::FundResearch(id) => {
+                let r = self
+                    .research
+                    .as_mut()
+                    .ok_or(ActionError::Research(ResearchError::ResearchDisabled))?;
+                if self.energy < RESEARCH_GRANT_COST {
+                    return Err(ActionError::InsufficientEnergy);
+                }
+                let event = r.grant(&self.graph, id).map_err(ActionError::Research)?;
+                self.energy -= RESEARCH_GRANT_COST;
+                Event::Research(event)
+            }
+            Intervention::LaunchExpedition(id, link) => {
+                let r = self
+                    .research
+                    .as_mut()
+                    .ok_or(ActionError::Research(ResearchError::ResearchDisabled))?;
+                let c = self
+                    .civilisations
+                    .as_ref()
+                    .ok_or(ActionError::CivilisationsDisabled)?;
+                if self.energy < EXPEDITION_COST {
+                    return Err(ActionError::InsufficientEnergy);
+                }
+                let event = r
+                    .launch(&self.graph, c, id, link, self.tick, true)
+                    .map_err(ActionError::Research)?;
+                self.energy -= EXPEDITION_COST;
+                Event::Research(event)
+            }
             Intervention::Aid(id) => {
                 let c = self
                     .civilisations
@@ -226,11 +300,27 @@ impl Simulation {
             }
         }
         if let Some(c) = &mut self.civilisations {
-            let events = c.step(&mut self.graph, self.tick);
+            let events = c.step_with_research(&mut self.graph, self.tick, self.research.as_ref());
             for e in events {
                 self.log(Event::Civil(e));
             }
         }
+        if let (Some(r), Some(c)) = (&mut self.research, &mut self.civilisations) {
+            let events = r.step(&self.graph, c, self.tick);
+            for e in events {
+                self.log(Event::Research(e));
+            }
+        }
+        let effects: Vec<_> = self
+            .graph
+            .universes
+            .iter()
+            .map(|u| {
+                self.research
+                    .as_ref()
+                    .map_or_else(crate::TechEffects::default, |r| r.effects(u.id))
+            })
+            .collect();
         let n = self.graph.universes.len();
         let mut damage = vec![0u32; n];
         let mut stages = Vec::new();
@@ -245,7 +335,10 @@ impl Simulation {
             let delta = (a.phase - b.phase).abs();
             let distance = delta.min(1000 - delta);
             let fragility = i32::from(2000 - a.stability - b.stability) / 85;
-            let change = (260 - distance) * i32::from(l.weight) / 5000 + fragility - 12;
+            let change = (260 - distance) * i32::from(l.weight) / 5000 + fragility
+                - 12
+                - effects[l.a].pressure_damping
+                - effects[l.b].pressure_damping;
             l.pressure = (i32::from(l.pressure) + change).clamp(0, i32::from(MAX_PRESSURE)) as u16;
             let new = l.stage();
             if old != new {
@@ -256,8 +349,8 @@ impl Simulation {
                 });
             }
             let harm = u32::from(new.damage()) * u32::from(l.weight).div_ceil(250);
-            damage[l.a] += harm;
-            damage[l.b] += harm;
+            damage[l.a] += harm * (100 - effects[l.a].damage_reduction_percent) / 100;
+            damage[l.b] += harm * (100 - effects[l.b].damage_reduction_percent) / 100;
         }
         for e in stages {
             self.log(e);
@@ -309,6 +402,11 @@ impl Simulation {
                     if !l.separated && !self.graph.universes[other].collapsed {
                         let harm =
                             (u32::from(l.weight) * 300 / 1000 + u32::from(l.pressure) / 5) as u16;
+                        let reduction = self
+                            .research
+                            .as_ref()
+                            .map_or(0, |r| r.effects(other).shock_reduction_percent);
+                        let harm = (u32::from(harm) * (100 - reduction) / 100) as u16;
                         shock[other] += u32::from(harm);
                         events.push(Event::Shock {
                             from: id,

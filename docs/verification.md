@@ -22,3 +22,16 @@ Seed 42, 16 universes, 100 ticks:
 | council | 14 | 7,648 | 100 | 53 | 19 | 2,863 | 361 |
 
 These fictional simulation outputs are specific to the chosen seed and settings, not universal results. Cumulative migration counts movements, not unique people. The original observe and defend policies remain physics-only. No graphical playtest or remote CI conclusion is claimed.
+
+## Milestone 3 (0.3)
+
+Local verification: 29 tests passed (20 existing, six research unit tests and three research integration tests), formatting check passed, Bevy type-check passed, all six CLI smoke runs completed. The research invariant suite runs 12 seeded 32-world simulations for 180 iterations, checks deterministic paired replay, research prerequisites, resources, population conservation, surveyed/mission counts and one active mission per origin. The original four modes retain their seed-42 results.
+
+Seed 42, 16 realities, 100 ticks:
+
+| Mode | Survivors | Population lost (million) | Discoveries | Relics | Null lattices | Survey successes | Failed / cancelled |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| frontier | 10 | 19,619 | 81 | 6 | 3 | 17 | 3 / 0 |
+| director | 16 | 0 | 98 | 6 | 5 | 23 | 2 / 0 |
+
+This is not a general performance guarantee. Initial balancing made technologies too effective; costs were increased and damping/reductions reduced before verification. The UI has not been visually playtested.

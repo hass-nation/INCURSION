@@ -15,6 +15,8 @@ jobs:
       - run: cargo run --locked --no-default-features --bin incursion-cli -- 42 100 defend
       - run: cargo run --locked --no-default-features --bin incursion-cli -- 42 100 civilisations
       - run: cargo run --locked --no-default-features --bin incursion-cli -- 42 100 council
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- 42 100 frontier
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- 42 100 director
   client:
     runs-on: ubuntu-latest
     steps:

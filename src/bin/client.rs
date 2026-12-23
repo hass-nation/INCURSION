@@ -1,6 +1,9 @@
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
-use incursion::{generate, CivilEvent, Intervention, Simulation, Stage};
+use incursion::{
+    generate, CivilEvent, ExpeditionOutcome, Intervention, ResearchEvent, Simulation, Stage,
+    Technology,
+};
 
 const SEED: u64 = 42;
 const COUNT: usize = 16;
@@ -13,21 +16,21 @@ struct Session {
     running: bool,
     timer: Timer,
     message: String,
-    civic_view: bool,
+    view: usize,
+    tech_cursor: usize,
 }
 
 impl Session {
     fn new() -> Self {
         Self {
-            sim: Simulation::with_civilisations(
-                generate(SEED, COUNT).expect("valid campaign settings"),
-            ),
+            sim: Simulation::with_research(generate(SEED, COUNT).expect("valid campaign settings")),
             selected: 0,
             edge_cursor: 0,
             running: false,
             timer: Timer::from_seconds(0.55, TimerMode::Repeating),
             message: "Campaign ready. Press Space to run.".into(),
-            civic_view: false,
+            view: 0,
+            tech_cursor: 0,
         }
     }
     fn target_link(&self) -> usize {
@@ -129,8 +132,8 @@ fn setup(mut commands: Commands, session: Res<Session>) {
         Transform::from_xyz(435.0, 15.0, 3.0),
     ));
     commands.spawn((
-        Text2d::new("Space  Run/Pause     N  Single tick     Left/Right  Reality     Tab  Link\nS  Stabilise (28)     D  Separate (60)     A  Aid (20)     M  Mediate (15)\nF  Civilisation/physics view     R  Restart"),
-        TextFont { font_size: 17.0, ..default() },
+        Text2d::new("Space  Run/Pause     N  Single tick     Left/Right  Reality     Tab  Link\nS  Stabilise (28)     D  Separate (60)     A  Aid (20)     M  Mediate (15)\nF  Change telemetry     Q/E  Select tech     P  Prioritise     U  Auto     G  Grant (24)\nX  Launch survey (30)     R  Restart"),
+        TextFont { font_size: 15.0, ..default() },
         TextColor(Color::srgb(0.69, 0.83, 0.9)),
         Transform::from_xyz(-205.0, -344.0, 3.0),
     ));
@@ -162,9 +165,30 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
         session.edge_cursor = (session.edge_cursor + 1) % len;
     }
     if keys.just_pressed(KeyCode::KeyF) {
-        session.civic_view = !session.civic_view;
+        session.view = (session.view + 1) % 3;
     }
-    let action = if keys.just_pressed(KeyCode::KeyA) {
+    if keys.just_pressed(KeyCode::KeyQ) {
+        session.tech_cursor =
+            (session.tech_cursor + Technology::ALL.len() - 1) % Technology::ALL.len();
+    }
+    if keys.just_pressed(KeyCode::KeyE) {
+        session.tech_cursor = (session.tech_cursor + 1) % Technology::ALL.len();
+    }
+    let action = if keys.just_pressed(KeyCode::KeyU) {
+        Some(Intervention::AutoResearch(session.selected))
+    } else if keys.just_pressed(KeyCode::KeyP) {
+        Some(Intervention::DirectResearch(
+            session.selected,
+            Technology::ALL[session.tech_cursor],
+        ))
+    } else if keys.just_pressed(KeyCode::KeyG) {
+        Some(Intervention::FundResearch(session.selected))
+    } else if keys.just_pressed(KeyCode::KeyX) {
+        Some(Intervention::LaunchExpedition(
+            session.selected,
+            session.target_link(),
+        ))
+    } else if keys.just_pressed(KeyCode::KeyA) {
         Some(Intervention::Aid(session.selected))
     } else if keys.just_pressed(KeyCode::KeyM) {
         Some(Intervention::Mediate(session.target_link()))
@@ -269,6 +293,26 @@ fn redraw(
             incursion::Event::StageChanged { link, to, .. } => format!("Link {link}: {to:?}"),
             incursion::Event::Stabilised { universe } => format!("Reality {universe} stabilised"),
             incursion::Event::Separated { link } => format!("Link {link} separated"),
+            incursion::Event::Research(e) => match e {
+                ResearchEvent::Discovered {
+                    universe,
+                    technology,
+                } => format!("{universe}: {}", technology.name()),
+                ResearchEvent::Directed {
+                    universe,
+                    technology,
+                } => format!("{universe}: plan {}", technology.name()),
+                ResearchEvent::Automatic { universe } => format!("{universe}: autonomous research"),
+                ResearchEvent::Grant { universe, points } => {
+                    format!("{universe}: +{points} insight")
+                }
+                ResearchEvent::Launched { universe, link, .. } => {
+                    format!("{universe}: survey link {link}")
+                }
+                ResearchEvent::Returned { link, outcome, .. } => {
+                    format!("Survey {link}: {outcome:?}")
+                }
+            },
             incursion::Event::Civil(e) => match e {
                 CivilEvent::Shortage { universe, missing } => {
                     format!("{universe}: shortage {missing}")
@@ -294,7 +338,58 @@ fn redraw(
         })
         .unwrap_or_else(|| "No events recorded".into());
     for mut text in &mut hud {
-        if session.civic_view {
+        if session.view == 2 {
+            let r = session.sim.research().expect("research mode");
+            let lab = &r.labs()[session.selected];
+            let tech = Technology::ALL[session.tech_cursor];
+            let mut tree = String::new();
+            for t in Technology::ALL {
+                let status = if lab.knows(t) {
+                    "DONE"
+                } else if lab.eligibility(t).is_ok() {
+                    "OPEN"
+                } else {
+                    "LOCK"
+                };
+                tree.push_str(&format!(
+                    "{} {} | {}/{} {status}\n",
+                    if t == tech { ">" } else { " " },
+                    t.name(),
+                    lab.progress(t),
+                    t.cost()
+                ));
+            }
+            let survey = &r.surveys()[edge_idx];
+            let mission = if let Some(m) = &survey.active {
+                format!(
+                    "In flight: {} ticks / from {}",
+                    m.arrives.saturating_sub(session.sim.tick()),
+                    m.origin
+                )
+            } else if survey.discovered_relic {
+                "Relic recovered".into()
+            } else if survey.surveyed {
+                "Survey complete".into()
+            } else if survey.last_outcome == Some(ExpeditionOutcome::Cancelled) {
+                "Survey cancelled".into()
+            } else {
+                format!(
+                    "Attempts: {} / cooldown {}",
+                    survey.attempts,
+                    survey.cooldown_until.saturating_sub(session.sim.tick())
+                )
+            };
+            let eligibility = lab
+                .eligibility(tech)
+                .map(|_| "Available".to_string())
+                .unwrap_or_else(|e| format!("{e:?}"));
+            **text=format!("RESEARCH COMMAND\n\n{status} / TICK {:04}\nEnergy: {} / 150\n{} / {} technologies\nInsight: {} | Relics: {}\nCurrent: {}\n\n{}\nSelected: {}\n{}\n\nLINK {} <-> {}\n{}\nCompleted surveys: {}\nFailed / cancelled: {} / {}\n\n{}\n{}",
+                session.sim.tick(),session.sim.energy(),u.name,lab.completed(),lab.insight,lab.relics,
+                lab.current.map_or("Auto / idle",Technology::name),tree,tech.name(),eligibility,l.a,l.b,mission,
+                r.successful_expeditions(),r.failed_expeditions(),r.cancelled_expeditions(),latest,session.message);
+            continue;
+        }
+        if session.view == 1 {
             let c = session.sim.civilisations().expect("civic mode");
             let society = &c.societies()[session.selected];
             let diplomacy = &c.diplomacy()[edge_idx];
