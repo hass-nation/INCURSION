@@ -8,7 +8,7 @@ use std::{fs::File, io::BufWriter, time::Instant};
 pub fn audit_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if !matches!(args.len(), 6 | 7) {
         return Err(
-            "audit <first-seed> <seed-count> <worlds> <workers> <csv-file> [classic|alpha]".into(),
+            "audit <first-seed> <seed-count> <worlds> <workers> <csv-file> [classic|alpha|chronicles]".into(),
         );
     }
     let config = AuditConfig {
@@ -21,7 +21,8 @@ pub fn audit_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> 
     let profile = match args.get(6).map(String::as_str) {
         None | Some("classic") => BalanceProfile::Classic,
         Some("alpha") => BalanceProfile::Alpha,
-        _ => return Err("expected classic or alpha".into()),
+        Some("chronicles") => BalanceProfile::Chronicles,
+        _ => return Err("expected classic, alpha or chronicles".into()),
     };
     let rows = audit::run_profile(config, profile)?;
     println!("Balance profile: {}", profile.name());

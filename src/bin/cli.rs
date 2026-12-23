@@ -194,6 +194,17 @@ fn choose_action(sim: &Simulation) -> Option<Intervention> {
         .chain(timeline_candidates)
         .chain(war_candidates)
         .chain(story_candidates)
+        .chain(
+            sim.chronicle()
+                .and_then(|c| c.pending())
+                .into_iter()
+                .flat_map(|i| {
+                    [
+                        Intervention::ResolveIncident(i.id, CrisisChoice::Protect),
+                        Intervention::ResolveIncident(i.id, CrisisChoice::Exploit),
+                    ]
+                }),
+        )
     {
         let mut trial = sim.clone();
         if trial.intervene(action.clone()).is_ok() {
@@ -229,7 +240,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if matches!(
         args.first().map(String::as_str),
         Some(
-            "record" | "record-war" | "story" | "alpha" | "resume" | "replay" | "inspect" | "order"
+            "record"
+                | "record-war"
+                | "story"
+                | "alpha"
+                | "chronicles"
+                | "resume"
+                | "replay"
+                | "inspect"
+                | "order"
         )
     ) {
         return campaign_command(&args);
@@ -238,7 +257,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!(
             "incursion-cli [seed] [ticks] [observe|defend|civilisations|council|frontier|director|timeline|campaign|warfare|warfront]"
         );
-        println!("story / alpha <scenario> <seed> <count> <difficulty> <ticks> <file> [auto|observe|triage|advisor]\nrecord / record-war <seed> <count> <difficulty> <ticks> <file> [auto|observe]\nresume <file> <ticks> [auto|observe]\nreplay <file> <tick>\ninspect <file> [universe-id]\norder <file> recruit <world> | deploy <world> <link> <units> | diplomacy <faction> <peace|alliance|war> | crisis <id> <protect|exploit> | stabilise <world> | mediate <link> | fund <world>");
+        println!("story / alpha / chronicles <scenario> <seed> <count> <difficulty> <ticks> <file> [auto|observe|triage|advisor]\nrecord / record-war <seed> <count> <difficulty> <ticks> <file> [auto|observe]\nresume <file> <ticks> [auto|observe]\nreplay <file> <tick>\ninspect <file> [universe-id]\norder <file> recruit <world> | deploy <world> <link> <units> | diplomacy <faction> <peace|alliance|war> | crisis <id> <protect|exploit> | incident <id> <protect|exploit> | stabilise <world> | mediate <link> | fund <world>");
         println!("audit <first-seed> <seed-count> <worlds> <workers> <csv-file> [classic|alpha]\nadvise <save-file>\nslots list | import/export/recover <slot> <file>\nstats <save-file>");
         return Ok(());
     }
@@ -454,10 +473,33 @@ fn report(sim: &Simulation) {
     }
     war_report(sim);
     story_report(sim);
+    if let Some(c) = sim.chronicle() {
+        println!(
+            "Chronicles: {} identities, {} incidents",
+            c.identities().len(),
+            c.incidents().len()
+        );
+        for i in c.incidents() {
+            println!(
+                "Incident #{}: {} | world #{} / link #{} | due {} | {:?}",
+                i.id,
+                i.kind.name(),
+                i.world,
+                i.link,
+                i.deadline,
+                i.state
+            );
+            if i.state == incursion::IncidentState::Pending {
+                let (relief, surge, down, up) = i.kind.effects();
+                println!("  {} Protect {} energy: -{relief} pressure, -{down}/tick for 8 ticks; exploit +20 energy: +{surge} pressure, +{up}/tick for 8 ticks.",i.kind.dilemma(),i.kind.cost());
+                println!("  {}", i.kind.extra_effects());
+            }
+        }
+    }
 }
 fn campaign_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     match (args[0].as_str(), args.len()) {
-        ("story" | "alpha", 7 | 8) => {
+        ("story" | "alpha" | "chronicles", 7 | 8) => {
             let scenario: Scenario = args[1].parse()?;
             let mut c = Campaign::with_profile(
                 args[2].parse()?,
@@ -465,10 +507,10 @@ fn campaign_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                 args[4].parse()?,
                 scenario == Scenario::ColdWar,
                 scenario,
-                if args[0] == "alpha" {
-                    BalanceProfile::Alpha
-                } else {
-                    BalanceProfile::Classic
+                match args[0].as_str() {
+                    "chronicles" => BalanceProfile::Chronicles,
+                    "alpha" => BalanceProfile::Alpha,
+                    _ => BalanceProfile::Classic,
                 },
             )?;
             advance_campaign(&mut c, args[5].parse()?, args.get(7))?;
@@ -497,6 +539,9 @@ fn campaign_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                 ("stabilise", 4) => Intervention::Stabilise(args[3].parse()?),
                 ("mediate", 4) => Intervention::Mediate(args[3].parse()?),
                 ("fund", 4) => Intervention::FundResearch(args[3].parse()?),
+                ("incident", 5) => {
+                    Intervention::ResolveIncident(args[3].parse()?, args[4].parse()?)
+                }
                 ("crisis", 5) => Intervention::ResolveCrisis(args[3].parse()?, args[4].parse()?),
                 ("deploy", 6) => {
                     Intervention::Deploy(args[3].parse()?, args[4].parse()?, args[5].parse()?)
@@ -543,6 +588,34 @@ fn campaign_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                     t.children(id).unwrap(),
                     t.successor_chain(id).unwrap()
                 );
+                if let Some(identity) = c
+                    .simulation()
+                    .chronicle()
+                    .and_then(|x| x.identities().get(id))
+                {
+                    println!(
+                        "{} | {} | cycle {} | signature {:016x}\n{}\nResearch affinity: {}",
+                        identity.name,
+                        identity.culture.name(),
+                        identity.founding_cycle,
+                        identity.signature,
+                        identity.culture.history(),
+                        identity
+                            .culture
+                            .affinity()
+                            .iter()
+                            .map(|t| t.name())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                    println!(
+                        "Specialisation: {} {}/{} | {}",
+                        identity.culture.specialisation(),
+                        identity.specialisation_progress,
+                        incursion::SPECIALISATION_COST,
+                        identity.culture.specialisation_effect()
+                    );
+                }
             }
         }
         _ => return Err("invalid campaign command arguments; use --help".into()),

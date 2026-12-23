@@ -284,6 +284,15 @@ impl Civilisations {
         tick: u64,
         research: Option<&Research>,
     ) -> Vec<CivilEvent> {
+        self.step_with_chronicle(graph, tick, research, None)
+    }
+    pub(crate) fn step_with_chronicle(
+        &mut self,
+        graph: &mut Graph,
+        tick: u64,
+        research: Option<&Research>,
+        chronicle: Option<&crate::Chronicle>,
+    ) -> Vec<CivilEvent> {
         let mut events = Vec::new();
         for (i, u) in graph.universes.iter_mut().enumerate() {
             if u.collapsed {
@@ -297,7 +306,9 @@ impl Civilisations {
                 Doctrine::Mercantile => 145,
                 Doctrine::Isolationist => 125,
             };
-            let efficiency = efficiency + research.map_or(0, |r| r.effects(i).production_bonus);
+            let efficiency = efficiency
+                + research.map_or(0, |r| r.effects(i).production_bonus)
+                + chronicle.map_or(0, |c| c.specialisation_effects(i).production_bonus);
             let production = (u64::from(d) * efficiency * u64::from(u.stability) / 100_000)
                 .min(u64::from(STOCK_CAP)) as u32;
             c.supplies = (c.supplies + production).min(STOCK_CAP);
@@ -346,7 +357,8 @@ impl Civilisations {
             } else {
                 1
             };
-            d.trust = (d.trust + change).clamp(-100, 100);
+            d.trust = (d.trust + change + chronicle.map_or(0, |c| c.trust_bias(l.a, l.b)))
+                .clamp(-100, 100);
             let threshold = a
                 .doctrine
                 .treaty_threshold()
@@ -475,7 +487,8 @@ impl Civilisations {
         for (_, from, to, idx) in plans {
             let u = &graph.universes[from];
             let limit = u.population_millions.saturating_sub(1);
-            let bonus = research.map_or(0, |r| r.effects(from).evacuation_bonus);
+            let bonus = research.map_or(0, |r| r.effects(from).evacuation_bonus)
+                + chronicle.map_or(0, |c| c.specialisation_effects(from).evacuation_bonus);
             let divisor = if bonus > 0 { 8 } else { 12 };
             let qty = (u.population_millions / divisor)
                 .max(1)

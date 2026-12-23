@@ -167,3 +167,36 @@ The command advisor is deterministic and non-mutating; the player must
 explicitly apply its suggestion. These tests are not human playtesting.
 Actual graphical rendering, physical audio, subjective balance and final
 platform package verification remain separate release gates.
+
+## Milestone 11: Chronicles
+
+89 local engine tests and four headless desktop tests passed. They exercise the genuine ruleset-8
+save fixture (seed 42, tick 24, four accepted commands, fingerprint
+`6664b5e2b44e852f`), existing ruleset-7 fixture, atomic choices, exact effect
+windows, expiry vs route loss, stable branch ancestry, real lab/trust changes,
+capstone cost/completion and distinct rival diplomatic decisions. Thirty-two
+seeded campaigns validate population/fleet ledgers and exact replay. The
+headless desktop test clicks Archive, selects an incident, protects it and
+checks that replay cannot modify the live journal. Both desktop feature
+configurations type-check; actual GPU rendering, audio and human balance
+testing are still outstanding.
+
+A paired audit used 600 seeds (130000–130599), 16 worlds, both policies and
+both Alpha and Chronicles profiles. A further 200 seeds were repeated at
+64 worlds with Chronicles (2,800 distinct profile/policy/map-size trials).
+Each campaign verifies ledgers and exact save reconstruction. Serial and
+four-worker Chronicles 16-world CSVs matched byte-for-byte with SHA-256
+`b03c7a6dde05621fadfc0ac455d77dc95ed5fa2c75c722e788767a0a50cb4cfb`.
+
+| Profile and size | Observe wins | Triage wins | Triage mean survival |
+|---|---:|---:|---:|
+| Alpha / 16 | 164/600 | 457/600 | 88.01% |
+| Chronicles / 16 | 163/600 | 448/600 | 87.62% |
+| Chronicles / 64 | 54/200 | 124/200 | 86.68% |
+
+Chronicles introduces meaningful tradeoffs, not a claimed improvement in win
+rates: triage wins nine fewer on this paired sample. Large Expert remains hard.
+Reproduce via `incursion-cli audit 130000 600 16 4 out.csv chronicles`,
+repeat with one worker, and with the `alpha` profile. The large-map command
+uses 200 seeds and 64 worlds. These are scripted policy trials, not player
+statistics.

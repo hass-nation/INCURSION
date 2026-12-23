@@ -40,7 +40,7 @@ impl Session {
                 Difficulty::Story,
                 false,
                 Scenario::Academy,
-                BalanceProfile::Alpha,
+                BalanceProfile::Chronicles,
             )
             .expect("valid campaign settings"),
             replay: None,
@@ -447,19 +447,28 @@ fn input(
         session.tech_cursor = (session.tech_cursor + 1) % Technology::ALL.len();
     }
     if pressed(KeyCode::KeyI) {
-        let focus = session.sim().story().and_then(|s| {
-            let mission = s.active_mission().and_then(|m| match m.goal {
-                Goal::Lesson(Lesson::Stabilise(id) | Lesson::Fund(id))
-                | Goal::Restore { world: id, .. } => Some((id, None)),
-                Goal::Lesson(Lesson::Mediate(link)) | Goal::Relieve { link, .. } => {
-                    Some((session.sim().graph().links()[link].a, Some(link)))
-                }
-                _ => None,
-            });
-            s.pending_crisis()
-                .map(|c| (c.world, Some(c.link)))
-                .or(mission)
-        });
+        let archive = session.view == 5;
+        let focus = if archive {
+            session
+                .sim()
+                .chronicle()
+                .and_then(|c| c.pending())
+                .map(|i| (i.world, Some(i.link)))
+        } else {
+            session.sim().story().and_then(|s| {
+                let mission = s.active_mission().and_then(|m| match m.goal {
+                    Goal::Lesson(Lesson::Stabilise(id) | Lesson::Fund(id))
+                    | Goal::Restore { world: id, .. } => Some((id, None)),
+                    Goal::Lesson(Lesson::Mediate(link)) | Goal::Relieve { link, .. } => {
+                        Some((session.sim().graph().links()[link].a, Some(link)))
+                    }
+                    _ => None,
+                });
+                s.pending_crisis()
+                    .map(|c| (c.world, Some(c.link)))
+                    .or(mission)
+            })
+        };
         if let Some((id, link)) = focus {
             let cursor = link
                 .and_then(|link| {
@@ -474,7 +483,7 @@ fn input(
                 .unwrap_or(0);
             session.selected = id;
             session.edge_cursor = cursor;
-            session.view = 7;
+            session.view = if archive { 5 } else { 7 };
             deck.nav
                 .focus(session.sim().graph().universes()[id].position);
         }
@@ -500,11 +509,19 @@ fn input(
         } else {
             CrisisChoice::Exploit
         };
-        session
-            .sim()
-            .story()
-            .and_then(|s| s.pending_crisis())
-            .map(|c| Intervention::ResolveCrisis(c.id, choice))
+        if session.view == 5 {
+            session
+                .sim()
+                .chronicle()
+                .and_then(|c| c.pending())
+                .map(|i| Intervention::ResolveIncident(i.id, choice))
+        } else {
+            session
+                .sim()
+                .story()
+                .and_then(|s| s.pending_crisis())
+                .map(|c| Intervention::ResolveCrisis(c.id, choice))
+        }
     } else if pressed(KeyCode::KeyC) {
         Some(Intervention::Recruit(session.selected))
     } else if pressed(KeyCode::KeyV) {
@@ -727,7 +744,18 @@ fn redraw(
         {
             sprite.color = Color::srgb(1.0, 0.24, 0.6);
         }
-        if session.view == 5 && ancestry.contains(&node.0) {
+        if session.view == 5 && !u.collapsed {
+            if let Some(c) = session.sim().chronicle() {
+                use incursion::Culture::*;
+                sprite.color = match c.identities()[node.0].culture {
+                    Assembly => Color::srgb(0.3, 0.85, 0.9),
+                    Exchange => Color::srgb(0.95, 0.7, 0.25),
+                    Enclave => Color::srgb(0.72, 0.46, 0.95),
+                    Observatory => Color::srgb(0.38, 0.9, 0.51),
+                };
+            }
+        }
+        if session.view == 5 && ancestry.contains(&node.0) && !u.collapsed {
             sprite.color = Color::srgb(0.65, 0.45, 1.0);
         }
         sprite.custom_size = Some(Vec2::splat(if node.0 == session.selected {
@@ -780,8 +808,17 @@ fn redraw(
         if transit && connection.0 != edge_idx {
             sprite.color = Color::srgb(0.8, 0.9, 1.0);
         }
+        let incident = session.view == 5
+            && session
+                .sim()
+                .chronicle()
+                .and_then(|c| c.pending())
+                .is_some_and(|i| i.link == connection.0);
+        if incident {
+            sprite.color = Color::srgb(1., 0.3, 0.75);
+        }
         if let Some(size) = &mut sprite.custom_size {
-            size.y = if connection.0 == edge_idx || transit {
+            size.y = if connection.0 == edge_idx || transit || incident {
                 4.0
             } else {
                 2.0
@@ -805,6 +842,7 @@ fn redraw(
         .back()
         .map(|e| match e {
             incursion::Event::Story(e) => format!("{e:?}"),
+            incursion::Event::Chronicle(e) => format!("{e:?}"),
             incursion::Event::War(e) => match e {
                 incursion::WarEvent::Battle {
                     universe, winner, ..
@@ -931,7 +969,7 @@ fn redraw(
                     .join("\n");
                 **text=format!("CAMPAIGN / {}\n\n{status} / TICK {} / ENERGY {}\n\nOBJECTIVE / {}/4\n{}\n\nCRISIS\n{}\n\nSolidarity: {:+}\nEnding: {:?}\n\n{}\n\n{}",s.scenario().name(),session.sim().tick(),session.sim().energy(),s.completed(),mission,crisis,s.solidarity(),s.ending(),history,session.message);
             } else {
-                **text=format!("CAMPAIGN / SANDBOX\n\n{status} / TICK {}\nNo narrative in this mode.\nO cycles scenarios at tick zero.\n{}",session.sim().tick(),session.message);
+                **text=format!("CAMPAIGN / SANDBOX\n\n{status} / TICK {}\nNo scripted campaign objectives.\nO cycles scenarios at tick zero.\n{}",session.sim().tick(),session.message);
             }
             continue;
         }
@@ -940,9 +978,14 @@ fn redraw(
                 let mut summary = String::new();
                 for (id, f) in w.factions().iter().enumerate() {
                     summary.push_str(&format!(
-                        "#{} {}\nTerritory {} | Fleet {} | Funds {}\n",
+                        "#{} {}{}\nTerritory {} | Fleet {} | Funds {}\n",
                         id,
                         f.name,
+                        if session.sim().chronicle().is_some() {
+                            format!(" / {}", incursion::FactionPersonality::for_id(id).name())
+                        } else {
+                            String::new()
+                        },
                         w.controlled(id),
                         w.strength(id),
                         f.treasury
@@ -1019,6 +1062,61 @@ fn redraw(
                     .join("\n")
             };
             let lineage = &t.records()[u.id];
+            if let Some(c) = session.sim().chronicle() {
+                let identity = &c.identities()[u.id];
+                let brief_chain = |ids: Vec<usize>| {
+                    if ids.is_empty() {
+                        return "—".into();
+                    }
+                    let len = ids.len();
+                    let summary = ids
+                        .into_iter()
+                        .take(5)
+                        .map(|id| format!("#{id}"))
+                        .collect::<Vec<_>>()
+                        .join(" > ");
+                    if len > 5 {
+                        format!("{summary} +{} more", len - 5)
+                    } else {
+                        summary
+                    }
+                };
+                let affinity = identity
+                    .culture
+                    .affinity()
+                    .iter()
+                    .map(|t| t.name())
+                    .collect::<Vec<_>>()
+                    .join(" / ");
+                let pending = c.pending().map_or("No open incident.".into(), |i| {
+                    let (relief,surge,down,up) = i.kind.effects();
+                    format!("#{} {} / link #{} / due {}\n{}\nProtect {}E: -{} / -{}/tick\nExploit +20E: +{} / +{}/tick\n8 ticks of aftermath (I to focus)\n{}", i.id,i.kind.name(),i.link,i.deadline,i.kind.dilemma(),i.kind.cost(),relief,down,surge,up,i.kind.extra_effects())
+                });
+                let history = c
+                    .incidents()
+                    .iter()
+                    .rev()
+                    .take(3)
+                    .map(|i| {
+                        format!(
+                            "#{} {}: {}",
+                            i.id,
+                            i.kind.name(),
+                            match i.state {
+                                incursion::IncidentState::Pending => "Pending",
+                                incursion::IncidentState::Protected { .. } => "Protected",
+                                incursion::IncidentState::Exploited { .. } => "Exploited",
+                                incursion::IncidentState::Expired { .. } => "Expired",
+                                incursion::IncidentState::LostRoute { .. } => "Route lost",
+                                incursion::IncidentState::CampaignEnded { .. } => "Campaign ended",
+                            }
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                **text = format!("UNIVERSE ARCHIVE / {status}\n\n{} / #{}\n{} / Cycle {}\n{}\nAffinity (+2 research/tick): {}\n{} {}/36\n{}\nBorn {} / {:?}\nAncestry: {}\nChildren: {}\nSuccessors: {}\n\nINCIDENT\n{}\n\nRECENT CHRONICLE\n{}\n\n{}", identity.name,u.id,identity.culture.name(),identity.founding_cycle,identity.culture.history(),affinity,identity.culture.specialisation(),identity.specialisation_progress,identity.culture.specialisation_effect(),lineage.born,lineage.fate,brief_chain(t.ancestry(u.id).unwrap()),brief_chain(t.children(u.id).unwrap()),brief_chain(t.successor_chain(u.id).unwrap()),pending,history,session.message);
+                continue;
+            }
             **text = format!("REALITY GENEALOGY\n\n{status} / TICK {}\n{} / #{}\nBorn tick {}\nFate: {:?}\n\nOrigin ancestry\n{}\n\nDirect branches\n{}\n\nMerge successors\n{}\n\n{}\n{}",session.sim().tick(),u.name,u.id,lineage.born,lineage.fate,chain(t.ancestry(u.id).unwrap()),chain(t.children(u.id).unwrap()),chain(t.successor_chain(u.id).unwrap()),latest,session.message);
             continue;
         }
@@ -1321,16 +1419,67 @@ mod client_tests {
         assert_eq!(store.load(Slot::Two, false).unwrap().simulation().tick(), 1);
     }
     #[test]
+    fn archive_focus_choices_and_replay_are_journalled() {
+        let mut app = test_app();
+        click(&mut app, 860., 541.);
+        {
+            let mut session = app.world_mut().resource_mut::<Session>();
+            session.replace_campaign(
+                Campaign::with_profile(
+                    42,
+                    16,
+                    Difficulty::Story,
+                    false,
+                    Scenario::Sandbox,
+                    BalanceProfile::Chronicles,
+                )
+                .unwrap(),
+            );
+        }
+        for _ in 0..12 {
+            click(&mut app, 175., 667.);
+        }
+        let incident = app
+            .world()
+            .resource::<Session>()
+            .sim()
+            .chronicle()
+            .unwrap()
+            .pending()
+            .unwrap()
+            .clone();
+        click(&mut app, 575., 95.); // Archive
+        assert_eq!(app.world().resource::<Session>().view, 5);
+        click(&mut app, 425., 708.); // Focus incident
+        assert_eq!(app.world().resource::<Session>().selected, incident.world);
+        assert_eq!(
+            app.world().resource::<Session>().target_link(),
+            incident.link
+        );
+        click(&mut app, 585., 708.); // Protect
+        let s = app.world().resource::<Session>();
+        assert!(matches!(
+            s.sim().chronicle().unwrap().incidents()[0].state,
+            incursion::IncidentState::Protected { .. }
+        ));
+        assert_eq!(s.campaign.decisions().len(), 1);
+        click(&mut app, 475., 667.); // Replay
+        click(&mut app, 745., 708.); // Exploit disabled in replay
+        let s = app.world().resource::<Session>();
+        assert!(s.replay.is_some());
+        assert_eq!(s.campaign.decisions().len(), 1);
+    }
+    #[test]
     fn alpha_onboarding_advice_and_next_campaign_are_explicit() {
         let mut app = test_app();
         assert_eq!(
             app.world().resource::<deck::Deck>().menu_profile,
-            BalanceProfile::Alpha
+            BalanceProfile::Chronicles
         );
         click(&mut app, 860., 541.); // launch default Academy
         assert_eq!(
             app.world().resource::<Session>().campaign.balance_profile(),
-            BalanceProfile::Alpha
+            BalanceProfile::Chronicles
         );
         click(&mut app, 475., 95.); // Intelligence tab
         assert_eq!(app.world().resource::<Session>().view, 4);

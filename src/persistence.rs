@@ -14,7 +14,7 @@ use std::{
 };
 
 pub const SAVE_VERSION: u32 = 1;
-pub const RULESET_VERSION: u32 = 8;
+pub const RULESET_VERSION: u32 = 9;
 pub const MAX_SAVE_BYTES: usize = 256 * 1024;
 pub const MAX_DECISIONS: usize = 4096;
 static TEMP_NONCE: AtomicU64 = AtomicU64::new(0);
@@ -282,6 +282,7 @@ impl Campaign {
                 BalanceProfile::Classic
             }
             "INCURSION-SAVE 1 8" => BalanceProfile::Alpha,
+            "INCURSION-SAVE 1 9" => BalanceProfile::Chronicles,
             _ => return Err(SaveError::UnsupportedVersion),
         };
         let seed = parse_num(field(next(&mut lines)?, "seed")?)?;
@@ -411,13 +412,19 @@ fn checksum(bytes: &[u8]) -> u64 {
 fn classic_debug(sim: &Simulation) -> String {
     let debug = format!("{sim:?}");
     let prefix = debug
-        .strip_suffix(", balance: Classic }")
+        .strip_suffix(", balance: Classic, chronicle: None }")
         .expect("classic profile encoding");
     format!("{prefix} }}")
 }
 fn fingerprint(sim: &Simulation) -> u64 {
     if sim.balance_profile() == BalanceProfile::Classic {
         checksum(classic_debug(sim).as_bytes())
+    } else if sim.balance_profile() == BalanceProfile::Alpha {
+        let debug = format!("{sim:?}");
+        let prefix = debug
+            .strip_suffix(", chronicle: None }")
+            .expect("alpha profile encoding");
+        checksum(format!("{prefix} }}").as_bytes())
     } else {
         checksum(format!("{sim:?}").as_bytes())
     }
@@ -445,6 +452,7 @@ fn encode_action(action: &Intervention) -> String {
         Intervention::Deploy(id, link, units) => format!("deploy {id} {link} {units}"),
         Intervention::Diplomacy(f, stance) => format!("diplomacy {f} {}", stance.name()),
         Intervention::ResolveCrisis(id, choice) => format!("crisis {id} {}", choice.name()),
+        Intervention::ResolveIncident(id, choice) => format!("incident {id} {}", choice.name()),
     }
 }
 fn decode_action(s: &str) -> Result<Intervention, SaveError> {
@@ -476,6 +484,12 @@ fn decode_action(s: &str) -> Result<Intervention, SaveError> {
             first,
             parse_num(next(&mut tokens)?)?,
             parse_num(next(&mut tokens)?)?,
+        ),
+        "incident" => Intervention::ResolveIncident(
+            first,
+            next(&mut tokens)?
+                .parse::<CrisisChoice>()
+                .map_err(|_| SaveError::Format("choice"))?,
         ),
         "crisis" => Intervention::ResolveCrisis(
             first,
@@ -565,6 +579,8 @@ mod tests {
             Intervention::Diplomacy(2, Stance::Peace),
             Intervention::ResolveCrisis(1, CrisisChoice::Protect),
             Intervention::ResolveCrisis(2, CrisisChoice::Exploit),
+            Intervention::ResolveIncident(3, CrisisChoice::Protect),
+            Intervention::ResolveIncident(4, CrisisChoice::Exploit),
         ];
         actions.extend(Technology::ALL.map(|t| Intervention::DirectResearch(14, t)));
         for a in actions {
@@ -582,6 +598,8 @@ mod tests {
             "diplomacy 1 neutral",
             "crisis 1 ignore",
             "crisis 1 protect 2",
+            "incident 1 ignore",
+            "incident 1 protect 2",
         ] {
             assert!(decode_action(invalid).is_err());
         }

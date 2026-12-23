@@ -15,6 +15,7 @@ pub const SEPARATE_COST: u32 = 60;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     Civil(CivilEvent),
+    Chronicle(crate::ChronicleEvent),
     War(WarEvent),
     Story(StoryEvent),
     Research(ResearchEvent),
@@ -57,6 +58,7 @@ pub enum Intervention {
     Deploy(UniverseId, usize, u32),
     Diplomacy(FactionId, Stance),
     ResolveCrisis(usize, CrisisChoice),
+    ResolveIncident(usize, CrisisChoice),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,6 +71,7 @@ pub enum ActionError {
     Timeline(TimelineError),
     War(WarError),
     Story(StoryError),
+    Chronicle(crate::ChronicleError),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,6 +87,7 @@ pub struct Simulation {
     warfare: Option<Warfare>,
     story: Option<Story>,
     balance: BalanceProfile,
+    chronicle: Option<crate::Chronicle>,
 }
 
 impl Simulation {
@@ -106,6 +110,7 @@ impl Simulation {
             warfare: None,
             story: None,
             balance: BalanceProfile::Classic,
+            chronicle: None,
         }
     }
     /// Enable the political/economic layer while retaining the same physics.
@@ -155,11 +160,26 @@ impl Simulation {
             Self::with_difficulty(graph, seed, difficulty)
         };
         sim.balance = profile;
+        if profile == BalanceProfile::Chronicles {
+            sim.chronicle = Some(crate::Chronicle::new(seed, sim.timeline.as_ref().unwrap()));
+        }
         if scenario != Scenario::Sandbox {
             sim.story = Some(Story::new(scenario, seed));
             sim.update_story(None);
         }
         sim
+    }
+    pub fn chronicle(&self) -> Option<&crate::Chronicle> {
+        self.chronicle.as_ref()
+    }
+    fn sync_chronicle(&mut self) {
+        let ended = self.campaign_finished();
+        if let (Some(c), Some(t)) = (&mut self.chronicle, &self.timeline) {
+            c.sync_identities(t);
+            for e in c.sync_routes(&self.graph, self.tick, ended) {
+                self.log(Event::Chronicle(e));
+            }
+        }
     }
     pub fn balance_profile(&self) -> BalanceProfile {
         self.balance
@@ -258,6 +278,33 @@ impl Simulation {
         if self.campaign_finished() {
             return Err(ActionError::Timeline(TimelineError::Finished));
         }
+        if let Intervention::ResolveIncident(id, choice) = action {
+            let c = self
+                .chronicle
+                .as_mut()
+                .ok_or(ActionError::Chronicle(crate::ChronicleError::Disabled))?;
+            let (event, kind, world) = c
+                .resolve(&mut self.graph, &mut self.energy, self.tick, id, choice)
+                .map_err(ActionError::Chronicle)?;
+            if choice == CrisisChoice::Protect {
+                let society = &mut self.civilisations.as_mut().unwrap().societies_mut()[world];
+                if kind == crate::IncidentKind::RefugeCorridor {
+                    society.supplies = (society.supplies + 180).min(crate::STOCK_CAP);
+                    society.cohesion = (society.cohesion + 80).min(1000);
+                }
+                self.research
+                    .as_mut()
+                    .unwrap()
+                    .bonus_insight(world, kind.insight());
+            } else if kind == crate::IncidentKind::RefugeCorridor {
+                let society = &mut self.civilisations.as_mut().unwrap().societies_mut()[world];
+                society.supplies = society.supplies.saturating_sub(100);
+                society.cohesion = society.cohesion.saturating_sub(80);
+            }
+            self.log(Event::Chronicle(event));
+            self.update_story(Some(&action));
+            return Ok(());
+        }
         if let Intervention::ResolveCrisis(id, choice) = action {
             let story = self
                 .story
@@ -335,12 +382,14 @@ impl Simulation {
                 self.log(Event::Timeline(e));
             }
             self.close_inactive_treaties();
+            self.sync_chronicle();
             self.sync_warfare();
             self.update_story(Some(&action));
             return Ok(());
         }
         let event = match action {
             Intervention::ResolveCrisis(..)
+            | Intervention::ResolveIncident(..)
             | Intervention::Recruit(_)
             | Intervention::Deploy(..)
             | Intervention::Diplomacy(..)
@@ -482,6 +531,7 @@ impl Simulation {
         };
         self.log(event);
         self.close_inactive_treaties();
+        self.sync_chronicle();
         self.sync_warfare();
         self.update_story(Some(&action));
         Ok(())
@@ -505,6 +555,12 @@ impl Simulation {
                 self.log(Event::Timeline(e));
             }
         }
+        self.sync_chronicle();
+        if let Some(c) = &mut self.chronicle {
+            for e in c.before_tick(&mut self.graph, self.tick) {
+                self.log(Event::Chronicle(e));
+            }
+        }
         self.sync_warfare();
         if let Some(story) = &mut self.story {
             let events = story.before_tick(&mut self.graph, self.tick);
@@ -518,15 +574,35 @@ impl Simulation {
             }
         }
         if let Some(c) = &mut self.civilisations {
-            let events = c.step_with_research(&mut self.graph, self.tick, self.research.as_ref());
+            let events = if self.chronicle.is_some() {
+                c.step_with_chronicle(
+                    &mut self.graph,
+                    self.tick,
+                    self.research.as_ref(),
+                    self.chronicle.as_ref(),
+                )
+            } else {
+                c.step_with_research(&mut self.graph, self.tick, self.research.as_ref())
+            };
             for e in events {
                 self.log(Event::Civil(e));
             }
         }
         if let (Some(r), Some(c)) = (&mut self.research, &mut self.civilisations) {
-            let events = r.step(&self.graph, c, self.tick);
+            let events = if self.chronicle.is_some() {
+                r.step_with_chronicle(&self.graph, c, self.tick, self.chronicle.as_ref())
+            } else {
+                r.step(&self.graph, c, self.tick)
+            };
             for e in events {
                 self.log(Event::Research(e));
+            }
+        }
+        if let (Some(ch), Some(c), Some(r)) =
+            (&mut self.chronicle, &mut self.civilisations, &self.research)
+        {
+            for e in ch.advance_specialisations(&self.graph, c, r) {
+                self.log(Event::Chronicle(e));
             }
         }
         let effects: Vec<_> = self
@@ -534,14 +610,24 @@ impl Simulation {
             .universes
             .iter()
             .map(|u| {
-                self.research
+                let mut e = self
+                    .research
                     .as_ref()
-                    .map_or_else(crate::TechEffects::default, |r| r.effects(u.id))
+                    .map_or_else(crate::TechEffects::default, |r| r.effects(u.id));
+                if let Some(c) = &self.chronicle {
+                    let bonus = c.specialisation_effects(u.id);
+                    e.pressure_damping += bonus.pressure_damping;
+                }
+                e
             })
             .collect();
         let n = self.graph.universes.len();
         let mut damage = if let Some(w) = &mut self.warfare {
-            let (events, damage) = w.step(&self.graph, self.tick);
+            let (events, damage) = if self.chronicle.is_some() {
+                w.step_with_personalities(&self.graph, self.tick, true)
+            } else {
+                w.step(&self.graph, self.tick)
+            };
             for e in events {
                 self.log(Event::War(e));
             }
@@ -577,7 +663,11 @@ impl Simulation {
                 + self
                     .story
                     .as_ref()
-                    .map_or(0, |s| s.pressure_bias(index, self.tick));
+                    .map_or(0, |s| s.pressure_bias(index, self.tick))
+                + self
+                    .chronicle
+                    .as_ref()
+                    .map_or(0, |c| c.pressure_bias(index, self.tick));
             l.pressure = (i32::from(l.pressure) + change).clamp(0, i32::from(MAX_PRESSURE)) as u16;
             let new = l.stage();
             if old != new {
@@ -616,6 +706,12 @@ impl Simulation {
             }
         }
         self.sync_warfare();
+        let ended = self.campaign_finished();
+        if let Some(c) = &mut self.chronicle {
+            for e in c.after_tick(&mut self.graph, self.tick, ended) {
+                self.log(Event::Chronicle(e));
+            }
+        }
         self.update_story(None);
     }
 
@@ -654,7 +750,10 @@ impl Simulation {
                         let reduction = self
                             .research
                             .as_ref()
-                            .map_or(0, |r| r.effects(other).shock_reduction_percent);
+                            .map_or(0, |r| r.effects(other).shock_reduction_percent)
+                            + self.chronicle.as_ref().map_or(0, |c| {
+                                c.specialisation_effects(other).shock_reduction_percent
+                            });
                         let harm = (u32::from(harm) * (100 - reduction) / 100) as u16;
                         let harm = (u32::from(harm) * tuning.shock_percent).div_ceil(100) as u16;
                         shock[other] += u32::from(harm);

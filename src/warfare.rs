@@ -46,6 +46,53 @@ pub struct Pact {
     pub stance: Stance,
     pub changed: Option<u64>,
 }
+/// Personality is a ruleset-9 policy, derived from stable faction identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FactionPersonality {
+    Player,
+    Expansionist,
+    Protector,
+}
+impl FactionPersonality {
+    pub fn for_id(id: FactionId) -> Self {
+        match id {
+            AUTHORITY => Self::Player,
+            1 => Self::Expansionist,
+            _ => Self::Protector,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Player => "Player command",
+            Self::Expansionist => "Expansionist",
+            Self::Protector => "Protector",
+        }
+    }
+    fn risk_limit(self) -> u32 {
+        match self {
+            Self::Expansionist => 700,
+            _ => 450,
+        }
+    }
+    fn reserve(self) -> u32 {
+        match self {
+            Self::Expansionist => 8,
+            _ => 24,
+        }
+    }
+    fn attack_bias(self) -> i64 {
+        match self {
+            Self::Expansionist => 105,
+            _ => 35,
+        }
+    }
+    fn reinforcement_bias(self) -> i64 {
+        match self {
+            Self::Expansionist => 20,
+            _ => 65,
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Faction {
     pub name: &'static str,
@@ -615,6 +662,14 @@ impl Warfare {
         border + (self.fleets.iter().filter(|v| v.link == link).count() as i32) * 4
     }
     pub(crate) fn step(&mut self, graph: &Graph, tick: u64) -> (Vec<WarEvent>, Vec<u32>) {
+        self.step_with_personalities(graph, tick, false)
+    }
+    pub(crate) fn step_with_personalities(
+        &mut self,
+        graph: &Graph,
+        tick: u64,
+        personalities: bool,
+    ) -> (Vec<WarEvent>, Vec<u32>) {
         let mut events = self.cancel_invalid(graph);
         let damage = self.arrive(graph, tick, &mut events);
         for (id, t) in self.territories.iter().enumerate() {
@@ -636,7 +691,19 @@ impl Warfare {
                     }
                     let p = self.pacts[a][b].stance;
                     let (sa, sb) = (self.strength(a), self.strength(b));
-                    let high = pressure / borders as u32 >= 550;
+                    let risk_limit = if personalities {
+                        // The less risk-tolerant rival drives diplomatic de-escalation.
+                        if a == AUTHORITY {
+                            FactionPersonality::for_id(b).risk_limit()
+                        } else {
+                            FactionPersonality::for_id(a)
+                                .risk_limit()
+                                .min(FactionPersonality::for_id(b).risk_limit())
+                        }
+                    } else {
+                        550
+                    };
+                    let high = pressure / borders as u32 >= risk_limit;
                     let common = (0..self.factions.len()).any(|e| {
                         e != a
                             && e != b
@@ -647,10 +714,31 @@ impl Warfare {
                     let next = match p {
                         Stance::War if high || sa.min(sb) * 3 < sa.max(sb) => Some(Stance::Peace),
                         Stance::Peace if common => Some(Stance::Alliance),
-                        Stance::Peace if !high && (a != AUTHORITY || sb * 4 >= sa * 3) => {
+                        Stance::Peace
+                            if !high
+                                && (a != AUTHORITY || sb * 4 >= sa * 3)
+                                && (!personalities
+                                    || FactionPersonality::for_id(b)
+                                        == FactionPersonality::Expansionist
+                                    || (a != AUTHORITY
+                                        && FactionPersonality::for_id(a)
+                                            == FactionPersonality::Expansionist
+                                        && sa >= sb)) =>
+                        {
                             Some(Stance::War)
                         }
-                        Stance::Alliance if !common && !high && sa.max(sb) > sa.min(sb) * 2 => {
+                        Stance::Alliance
+                            if !common
+                                && !high
+                                && sa.max(sb) > sa.min(sb) * 2
+                                && (!personalities
+                                    || (FactionPersonality::for_id(a)
+                                        == FactionPersonality::Expansionist
+                                        && sa > sb)
+                                    || (FactionPersonality::for_id(b)
+                                        == FactionPersonality::Expansionist
+                                        && sb > sa)) =>
+                        {
                             Some(Stance::War)
                         }
                         _ => None,
@@ -665,6 +753,7 @@ impl Warfare {
             events.extend(self.cancel_invalid(graph));
         }
         for f in 1..self.factions.len() {
+            let personality = FactionPersonality::for_id(f);
             // Allocate recruitment to exposed, depleted garrisons first.
             if tick % 3 == f as u64 % 3 {
                 let target = (0..self.territories.len())
@@ -698,11 +787,15 @@ impl Warfare {
                     if self.owner(from) != Some(f) {
                         continue;
                     }
-                    let units = self.territories[from].garrison.saturating_sub(if f == 1 {
-                        10
-                    } else {
-                        18
-                    });
+                    let units = self.territories[from]
+                        .garrison
+                        .saturating_sub(if personalities {
+                            personality.reserve()
+                        } else if f == 1 {
+                            10
+                        } else {
+                            18
+                        });
                     if units < 12 || self.deploy_eligibility(graph, f, from, i, units).is_err() {
                         continue;
                     }
@@ -731,12 +824,23 @@ impl Warfare {
                         if threat == 0 || defender + incoming >= 24 || units < defender {
                             continue;
                         }
-                        30i64 + i64::from(units - defender) - i64::from(l.pressure / 20)
+                        (if personalities {
+                            personality.reinforcement_bias()
+                        } else {
+                            30
+                        }) + i64::from(units - defender)
+                            - i64::from(l.pressure / 20)
                     } else {
                         if incoming > defender || units + incoming <= defender {
                             continue;
                         }
-                        (if f == 1 { 85 } else { 55 }) + i64::from(units + incoming - defender)
+                        (if personalities {
+                            personality.attack_bias()
+                        } else if f == 1 {
+                            85
+                        } else {
+                            55
+                        }) + i64::from(units + incoming - defender)
                             - i64::from(l.pressure / 15)
                             + i64::from(graph.universes()[to].stability / 100)
                     };
@@ -834,6 +938,27 @@ mod tests {
         for (f, p) in w.factions.iter().enumerate() {
             assert_eq!(p.lost + w.strength(f), p.commissioned);
         }
+    }
+    #[test]
+    fn chronicles_rivals_apply_distinct_diplomatic_risk_thresholds() {
+        let mut g = graph();
+        let mut w = Warfare::new(&g, 0);
+        for f in 0..3 {
+            set_units(&mut w, f, 40);
+        }
+        for l in &mut g.links {
+            l.pressure = 600;
+        }
+        w.diplomacy(0, 1, Stance::War, 0).unwrap();
+        w.diplomacy(0, 2, Stance::War, 0).unwrap();
+        let mut classic = w.clone();
+        classic.step(&g, 8);
+        w.step_with_personalities(&g, 8, true);
+        assert_eq!(classic.pact(0, 1).unwrap().stance, Stance::Peace);
+        assert_eq!(w.pact(0, 1).unwrap().stance, Stance::War);
+        assert_eq!(w.pact(0, 2).unwrap().stance, Stance::Peace);
+        balanced(&w);
+        balanced(&classic);
     }
     #[test]
     fn simultaneous_three_way_arrival_is_order_independent() {

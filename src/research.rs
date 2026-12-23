@@ -276,6 +276,9 @@ impl Research {
         self.labs[id].known[t.index()] = true;
         self.labs[id].progress[t.index()] = t.cost();
     }
+    pub(crate) fn bonus_insight(&mut self, world: UniverseId, points: u16) {
+        self.labs[world].add_insight(points);
+    }
     pub fn labs(&self) -> &[Laboratory] {
         &self.labs
     }
@@ -594,6 +597,15 @@ impl Research {
         civic: &mut Civilisations,
         tick: u64,
     ) -> Vec<ResearchEvent> {
+        self.step_with_chronicle(graph, civic, tick, None)
+    }
+    pub(crate) fn step_with_chronicle(
+        &mut self,
+        graph: &Graph,
+        civic: &mut Civilisations,
+        tick: u64,
+        chronicle: Option<&crate::Chronicle>,
+    ) -> Vec<ResearchEvent> {
         let mut events = self.finish(graph, civic, tick, false);
         let mut threats = vec![0u16; self.labs.len()];
         for (index, l) in graph.links().iter().enumerate() {
@@ -641,7 +653,11 @@ impl Research {
             let invest = if c.credits >= 18 { 2 } else { 0 };
             c.credits -= invest;
             lab.credits_spent = lab.credits_spent.saturating_add(u64::from(invest));
-            let base = 1 + u.stability / 350 + c.cohesion / 400 + invest as u16;
+            let base = 1
+                + u.stability / 350
+                + c.cohesion / 400
+                + invest as u16
+                + chronicle.map_or(0, |c| c.research_bonus(u.id, t));
             let shared_points = if shared[u.id] { 2 } else { 0 };
             let bonus = lab.insight.min(8);
             let room = t.cost() - lab.progress(t);

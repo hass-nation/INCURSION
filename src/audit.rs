@@ -126,6 +126,9 @@ pub fn triage(s: &Simulation) -> Vec<Intervention> {
             actions.push(Intervention::ResolveCrisis(c.id, CrisisChoice::Protect));
         }
     }
+    if let Some(i) = s.chronicle().and_then(|c| c.pending()) {
+        actions.push(Intervention::ResolveIncident(i.id, CrisisChoice::Protect));
+    }
     let g = s.graph();
     if let Some((i, _)) = g
         .links()

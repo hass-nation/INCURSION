@@ -114,7 +114,7 @@ impl Default for Deck {
             block_game: true,
             virtual_key: None,
             menu_scenario: Scenario::Academy,
-            menu_profile: BalanceProfile::Alpha,
+            menu_profile: BalanceProfile::Chronicles,
             menu_difficulty: Difficulty::Story,
             menu_warfare: false,
             menu_seed: 42,
@@ -324,7 +324,7 @@ const VIEWS: [&str; 8] = [
     "Research",
     "Timeline",
     "Intelligence",
-    "Genealogy",
+    "Archive",
     "War room",
     "Campaign",
 ];
@@ -528,6 +528,9 @@ pub fn setup(mut c: Commands) {
         &[
             ("Branch • 45", Action::Key(KeyCode::KeyB)),
             ("Merge • 50", Action::Key(KeyCode::KeyJ)),
+            ("Focus incident", Action::Key(KeyCode::KeyI)),
+            ("Protect", Action::Key(KeyCode::KeyL)),
+            ("Exploit", Action::Key(KeyCode::KeyK)),
         ],
         &[
             ("Recruit • 12", Action::Key(KeyCode::KeyC)),
@@ -750,7 +753,7 @@ pub fn setup(mut c: Commands) {
     text(
         &mut c,
         Point::new(52., 750.),
-        "v1.0 ALPHA  /  Deterministic campaigns · Original universe simulation",
+        "v1.1 CHRONICLES  /  Deterministic campaigns · Original universe simulation",
         13.,
         MUTED,
         52.,
@@ -795,7 +798,11 @@ fn enabled(a: Action, d: &Deck, s: &Session) -> bool {
                 return !s.running && s.view == 4;
             }
             if matches!(k, KeyCode::KeyL | KeyCode::KeyK) {
-                return s.sim().story().and_then(|st| st.pending_crisis()).is_some();
+                return if s.view == 5 {
+                    s.sim().chronicle().and_then(|c| c.pending()).is_some()
+                } else {
+                    s.sim().story().and_then(|st| st.pending_crisis()).is_some()
+                };
             }
             if matches!(
                 k,
@@ -833,8 +840,9 @@ fn activate(a: Action, d: &mut Deck, s: &mut Session) {
         Action::Autosave => d.autosave = !d.autosave,
         Action::Profile => {
             d.menu_profile = match d.menu_profile {
-                BalanceProfile::Alpha => BalanceProfile::Classic,
+                BalanceProfile::Chronicles => BalanceProfile::Classic,
                 BalanceProfile::Classic => BalanceProfile::Alpha,
+                BalanceProfile::Alpha => BalanceProfile::Chronicles,
             }
         }
         Action::NextScenario => {
@@ -1083,7 +1091,9 @@ pub fn refresh(
                 u.stability, link.a, link.b, link.pressure
             ),
             Dynamic::Alert => {
-                if let Some(story) = sim.story() {
+                if let Some(i) = sim.chronicle().and_then(|c| c.pending()) {
+                    format!("ARCHIVE · {} / #{} / {} ticks left", i.kind.name(),i.world,i.deadline.saturating_sub(sim.tick()))
+                } else if let Some(story) = sim.story() {
                     if let Some(c) = story.pending_crisis() {
                         format!(
                             "CRISIS  ·  {}  /  reality #{}  /  {} ticks remaining",
@@ -1135,7 +1145,7 @@ pub fn refresh(
                     Scenario::Fracture=>"A resonance storm fractures the lattice.\nRestore weak realities and contain the surge.",
                     Scenario::Exodus=>"Populations are stranded in fragile realities.\nKeep corridors open and support evacuation.",
                     Scenario::ColdWar=>"Rival powers contest interconnected worlds.\nControl territory without losing continuity.",
-                    Scenario::Sandbox=>"The multiverse is yours to manage.\nNo narrative objectives or scripted crises.",
+                    Scenario::Sandbox=>"The multiverse is yours to manage.\nNo scripted objectives; Chronicles adds emergent incidents.",
                 };
                 format!(
                     "{} / {} rules\n\n{}\n\nSeed {}    ·    {} universes    ·    Warfare {}",
@@ -1156,6 +1166,7 @@ pub fn refresh(
                 match s.view {
                     6 if sim.warfare().is_some() => "Cyan Authority · Red / violet rivals",
                     4 => "Red forecast losses · Orange critical links",
+                    5 if sim.chronicle().is_some() => "Cyan assembly · Gold exchange · Violet enclave · Green observatory · Pink incident",
                     5 => "Violet ancestry · Gold selected link",
                     _ => "Cyan healthy · Amber contact · Red critical",
                 }
