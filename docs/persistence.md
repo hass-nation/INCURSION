@@ -1,4 +1,4 @@
-# Campaign command and persistence (0.5–1.1 alpha)
+# Campaign command and persistence (0.5–1.2 alpha)
 
 ## Authoritative state and replay
 
@@ -17,7 +17,7 @@ even while inspecting a historical snapshot.
 
 ## Save format
 
-UTF-8, LF-terminated text, format version 1, ruleset 7 (Classic), 8 (Alpha), or 9 (Chronicles). Fixed header and fields:
+UTF-8, LF-terminated text, format version 1, ruleset 7 (Classic), 8 (Alpha), 9 (Chronicles), or 10 (Infrastructure). Fixed header and fields:
 seed, original universe count, difficulty name, warfare on/off, scenario name, final tick, number of decisions,
 then one `tick command arguments` row per decision. The final two rows are
 `state` and `checksum`, each a 16-digit hexadecimal FNV-1a value. The state
@@ -35,7 +35,7 @@ a uniquely named sibling temporary file before renaming it over the destination;
 the containing directory is not fsynced, so this is not a guarantee of recovery
 after power failure. Concurrent writers are last-successful-rename wins.
 Ruleset changes (including changes to Debug representation or command semantics)
-require a version bump. Ruleset 5 and 6 saves verify their original fingerprints and load as Sandbox; ruleset 5 has warfare disabled, ruleset 6 retains its saved warfare flag. Saving upgrades them to ruleset 7. Ruleset 7 saves retain their exact historical fingerprint and remain on Classic; ruleset 8 fingerprints include the immutable Alpha profile and omit the new absent Chronicle state. Ruleset 9 includes the entire Chronicle state and accepts the new incident command, `incident <id> <protect|exploit>`. A real ruleset 8 save fixture verifies byte-exact compatibility. The header determines the rules used during reconstruction. Other unsupported rulesets are rejected. No arbitrary custom-graph import exists.
+require a version bump. Ruleset 5 and 6 saves verify their original fingerprints and load as Sandbox; ruleset 5 has warfare disabled, ruleset 6 retains its saved warfare flag. Saving upgrades them to ruleset 7. Ruleset 7 saves retain their exact historical fingerprint and remain on Classic; ruleset 8 fingerprints include the immutable Alpha profile and omit the new absent Chronicle state. Ruleset 9 includes the entire Chronicle state and accepts the new incident command, `incident <id> <protect|exploit>`. Ruleset 10 includes installations, queue progress, power and infrastructure ledgers; commands are build/upgrade/repair-installation/cancel-construction with world ID and kind. Real ruleset 8 and 9 save fixtures verify byte-exact compatibility, using version-specific fingerprint projections. The header determines the rules used during reconstruction. Other unsupported rulesets are rejected. No arbitrary custom-graph import exists.
 
 ## Classic difficulty
 
@@ -86,6 +86,6 @@ uses the existing forecasting controller. Resume replaces the given save
 only after successful load and advancement. Replay and inspect never write.
 The desktop supports F5/F9 quicksave/restore in the working directory, brackets
 to move five ticks backward/forward, Escape to return live, Y to cycle difficulty
-at tick zero before any accepted command, and F for eight telemetry views. See [warfare](warfare.md) for additional commands and the military ruleset.
+at tick zero before any accepted command, and F for nine telemetry views. See [warfare](warfare.md) for additional commands and the military ruleset.
 
 Ruleset 7 also journals `crisis <id> <protect|exploit>` and reconstructs story missions, crises and endings. See [story](story.md).

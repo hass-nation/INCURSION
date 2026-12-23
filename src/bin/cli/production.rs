@@ -8,7 +8,7 @@ use std::{fs::File, io::BufWriter, time::Instant};
 pub fn audit_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if !matches!(args.len(), 6 | 7) {
         return Err(
-            "audit <first-seed> <seed-count> <worlds> <workers> <csv-file> [classic|alpha|chronicles]".into(),
+            "audit <first-seed> <seed-count> <worlds> <workers> <csv-file> [classic|alpha|chronicles|infrastructure]".into(),
         );
     }
     let config = AuditConfig {
@@ -22,7 +22,8 @@ pub fn audit_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> 
         None | Some("classic") => BalanceProfile::Classic,
         Some("alpha") => BalanceProfile::Alpha,
         Some("chronicles") => BalanceProfile::Chronicles,
-        _ => return Err("expected classic, alpha or chronicles".into()),
+        Some("infrastructure") => BalanceProfile::Infrastructure,
+        _ => return Err("expected classic, alpha, chronicles or infrastructure".into()),
     };
     let rows = audit::run_profile(config, profile)?;
     println!("Balance profile: {}", profile.name());
@@ -76,6 +77,28 @@ pub fn audit_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> 
             a.population_bp_sum as f64 / a.trials as f64 / 100.,
             a.commands
         );
+    }
+    if profile == BalanceProfile::Infrastructure {
+        for policy in Policy::ALL {
+            let ledgers = rows
+                .iter()
+                .filter(|r| r.policy == policy)
+                .filter_map(|r| r.infrastructure.as_ref());
+            let (queued, completed, cancelled, destroyed, delivered, upkeep) = ledgers.fold(
+                (0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
+                |(q, b, c, d, s, u), l| {
+                    (
+                        q + l.queued,
+                        b + l.completed,
+                        c + l.cancelled,
+                        d + l.destroyed,
+                        s + l.delivered,
+                        u + l.upkeep_credits,
+                    )
+                },
+            );
+            println!("INFRASTRUCTURE {}: queued {queued} completed {completed} cancelled {cancelled} destroyed {destroyed} delivered {delivered} upkeep {upkeep}",policy.name());
+        }
     }
     Ok(())
 }
@@ -154,6 +177,9 @@ pub fn stats_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> 
             s.achievements().join(", ")
         }
     );
+    if let Some(i) = c.simulation().infrastructure() {
+        println!("Infrastructure ledger: {:?}", i.ledger());
+    }
     Ok(())
 }
 

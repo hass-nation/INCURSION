@@ -16,6 +16,7 @@ pub const SEPARATE_COST: u32 = 60;
 pub enum Event {
     Civil(CivilEvent),
     Chronicle(crate::ChronicleEvent),
+    Infrastructure(crate::InfrastructureEvent),
     War(WarEvent),
     Story(StoryEvent),
     Research(ResearchEvent),
@@ -59,6 +60,10 @@ pub enum Intervention {
     Diplomacy(FactionId, Stance),
     ResolveCrisis(usize, CrisisChoice),
     ResolveIncident(usize, CrisisChoice),
+    Build(UniverseId, crate::InstallationKind),
+    Upgrade(UniverseId, crate::InstallationKind),
+    RepairInstallation(UniverseId, crate::InstallationKind),
+    CancelConstruction(UniverseId, crate::InstallationKind),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +77,7 @@ pub enum ActionError {
     War(WarError),
     Story(StoryError),
     Chronicle(crate::ChronicleError),
+    Infrastructure(crate::InfrastructureError),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,6 +94,7 @@ pub struct Simulation {
     story: Option<Story>,
     balance: BalanceProfile,
     chronicle: Option<crate::Chronicle>,
+    infrastructure: Option<crate::Infrastructure>,
 }
 
 impl Simulation {
@@ -111,6 +118,7 @@ impl Simulation {
             story: None,
             balance: BalanceProfile::Classic,
             chronicle: None,
+            infrastructure: None,
         }
     }
     /// Enable the political/economic layer while retaining the same physics.
@@ -160,14 +168,30 @@ impl Simulation {
             Self::with_difficulty(graph, seed, difficulty)
         };
         sim.balance = profile;
-        if profile == BalanceProfile::Chronicles {
+        if matches!(
+            profile,
+            BalanceProfile::Chronicles | BalanceProfile::Infrastructure
+        ) {
             sim.chronicle = Some(crate::Chronicle::new(seed, sim.timeline.as_ref().unwrap()));
+        }
+        if profile == BalanceProfile::Infrastructure {
+            sim.infrastructure = Some(crate::Infrastructure::new(&sim.graph));
         }
         if scenario != Scenario::Sandbox {
             sim.story = Some(Story::new(scenario, seed));
             sim.update_story(None);
         }
         sim
+    }
+    pub fn infrastructure(&self) -> Option<&crate::Infrastructure> {
+        self.infrastructure.as_ref()
+    }
+    fn sync_infrastructure(&mut self) {
+        if let Some(i) = &mut self.infrastructure {
+            for e in i.sync(&self.graph) {
+                self.log(Event::Infrastructure(e));
+            }
+        }
     }
     pub fn chronicle(&self) -> Option<&crate::Chronicle> {
         self.chronicle.as_ref()
@@ -278,6 +302,39 @@ impl Simulation {
         if self.campaign_finished() {
             return Err(ActionError::Timeline(TimelineError::Finished));
         }
+        if let Intervention::Build(id, kind)
+        | Intervention::Upgrade(id, kind)
+        | Intervention::RepairInstallation(id, kind)
+        | Intervention::CancelConstruction(id, kind) = action
+        {
+            let infra = self
+                .infrastructure
+                .as_mut()
+                .ok_or(ActionError::Infrastructure(
+                    crate::InfrastructureError::Disabled,
+                ))?;
+            let civic = self.civilisations.as_mut().unwrap();
+            let result = match action {
+                Intervention::Build(..) | Intervention::Upgrade(..) => infra.enqueue(
+                    &self.graph,
+                    self.research.as_ref().unwrap(),
+                    civic,
+                    &mut self.energy,
+                    id,
+                    kind,
+                    matches!(action, Intervention::Upgrade(..)),
+                ),
+                Intervention::RepairInstallation(..) => {
+                    infra.repair(&self.graph, civic, &mut self.energy, id, kind)
+                }
+                Intervention::CancelConstruction(..) => infra.cancel(&self.graph, civic, id, kind),
+                _ => unreachable!(),
+            };
+            let e = result.map_err(ActionError::Infrastructure)?;
+            self.log(Event::Infrastructure(e));
+            self.update_story(Some(&action));
+            return Ok(());
+        }
         if let Intervention::ResolveIncident(id, choice) = action {
             let c = self
                 .chronicle
@@ -383,6 +440,7 @@ impl Simulation {
             }
             self.close_inactive_treaties();
             self.sync_chronicle();
+            self.sync_infrastructure();
             self.sync_warfare();
             self.update_story(Some(&action));
             return Ok(());
@@ -390,6 +448,10 @@ impl Simulation {
         let event = match action {
             Intervention::ResolveCrisis(..)
             | Intervention::ResolveIncident(..)
+            | Intervention::Build(..)
+            | Intervention::Upgrade(..)
+            | Intervention::RepairInstallation(..)
+            | Intervention::CancelConstruction(..)
             | Intervention::Recruit(_)
             | Intervention::Deploy(..)
             | Intervention::Diplomacy(..)
@@ -556,6 +618,7 @@ impl Simulation {
             }
         }
         self.sync_chronicle();
+        self.sync_infrastructure();
         if let Some(c) = &mut self.chronicle {
             for e in c.before_tick(&mut self.graph, self.tick) {
                 self.log(Event::Chronicle(e));
@@ -566,6 +629,17 @@ impl Simulation {
             let events = story.before_tick(&mut self.graph, self.tick);
             for e in events {
                 self.log(Event::Story(e));
+            }
+        }
+        if let (Some(i), Some(c), Some(r)) = (
+            &mut self.infrastructure,
+            &mut self.civilisations,
+            &mut self.research,
+        ) {
+            let mut events = i.advance(&self.graph, c, r);
+            events.extend(i.logistics(&self.graph, c, self.warfare.as_ref(), self.tick));
+            for e in events {
+                self.log(Event::Infrastructure(e));
             }
         }
         for u in &mut self.graph.universes {
@@ -617,6 +691,11 @@ impl Simulation {
                 if let Some(c) = &self.chronicle {
                     let bonus = c.specialisation_effects(u.id);
                     e.pressure_damping += bonus.pressure_damping;
+                }
+                if let Some(i) = &self.infrastructure {
+                    let bonus = i.effects(u.id);
+                    e.pressure_damping += bonus.pressure_damping;
+                    e.damage_reduction_percent += bonus.damage_reduction_percent;
                 }
                 e
             })
@@ -685,6 +764,17 @@ impl Simulation {
         for e in stages {
             self.log(e);
         }
+        // Infrastructure receives the same aggregated physical harm, plus
+        // military damage; damage is applied only after the snapshot's effects.
+        if let Some(i) = &mut self.infrastructure {
+            let mut events = Vec::new();
+            for (id, &harm) in damage.iter().enumerate() {
+                events.extend(i.damage(id, harm));
+            }
+            for e in events {
+                self.log(Event::Infrastructure(e));
+            }
+        }
         for (u, harm) in self.graph.universes.iter_mut().zip(damage) {
             if u.collapsed {
                 continue;
@@ -698,6 +788,7 @@ impl Simulation {
             }
         }
         self.resolve_cascades();
+        self.sync_infrastructure();
         self.close_inactive_treaties();
         if let Some(t) = &mut self.timeline {
             let events = t.after_tick_tuned(&self.graph, self.tick, tuning);
@@ -753,7 +844,11 @@ impl Simulation {
                             .map_or(0, |r| r.effects(other).shock_reduction_percent)
                             + self.chronicle.as_ref().map_or(0, |c| {
                                 c.specialisation_effects(other).shock_reduction_percent
-                            });
+                            })
+                            + self
+                                .infrastructure
+                                .as_ref()
+                                .map_or(0, |i| i.effects(other).shock_reduction_percent);
                         let harm = (u32::from(harm) * (100 - reduction) / 100) as u16;
                         let harm = (u32::from(harm) * tuning.shock_percent).div_ceil(100) as u16;
                         shock[other] += u32::from(harm);
@@ -768,6 +863,15 @@ impl Simulation {
             }
             for e in events {
                 self.log(e);
+            }
+            if let Some(i) = &mut self.infrastructure {
+                let mut events = Vec::new();
+                for (id, &harm) in shock.iter().enumerate() {
+                    events.extend(i.damage(id, harm));
+                }
+                for e in events {
+                    self.log(Event::Infrastructure(e));
+                }
             }
             for (u, harm) in self.graph.universes.iter_mut().zip(shock) {
                 if !u.collapsed {

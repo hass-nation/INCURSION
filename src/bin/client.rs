@@ -29,6 +29,7 @@ struct Session {
     message: String,
     view: usize,
     tech_cursor: usize,
+    installation_cursor: usize,
 }
 
 impl Session {
@@ -40,7 +41,7 @@ impl Session {
                 Difficulty::Story,
                 false,
                 Scenario::Academy,
-                BalanceProfile::Chronicles,
+                BalanceProfile::Infrastructure,
             )
             .expect("valid campaign settings"),
             replay: None,
@@ -52,6 +53,7 @@ impl Session {
             message: "Campaign ready. Press Space to run.".into(),
             view: 7,
             tech_cursor: 0,
+            installation_cursor: 0,
         }
     }
     fn replace_campaign(&mut self, campaign: Campaign) {
@@ -437,13 +439,17 @@ fn input(
         session.edge_cursor = (session.edge_cursor + 1) % len;
     }
     if pressed(KeyCode::KeyF) {
-        session.view = (session.view + 1) % 8;
+        session.view = (session.view + 1) % 9;
     }
-    if pressed(KeyCode::KeyQ) {
+    if session.view == 8 && pressed(KeyCode::KeyQ) {
+        session.installation_cursor = (session.installation_cursor + 3) % 4;
+    } else if pressed(KeyCode::KeyQ) {
         session.tech_cursor =
             (session.tech_cursor + Technology::ALL.len() - 1) % Technology::ALL.len();
     }
-    if pressed(KeyCode::KeyE) {
+    if session.view == 8 && pressed(KeyCode::KeyE) {
+        session.installation_cursor = (session.installation_cursor + 1) % 4;
+    } else if pressed(KeyCode::KeyE) {
         session.tech_cursor = (session.tech_cursor + 1) % Technology::ALL.len();
     }
     if pressed(KeyCode::KeyI) {
@@ -491,7 +497,22 @@ fn input(
     if session.replay.is_some() {
         return;
     }
-    let action = if pressed(KeyCode::KeyZ) {
+    let selected_kind = incursion::InstallationKind::ALL[session.installation_cursor];
+    let action = if session.view == 8 && pressed(KeyCode::KeyB) {
+        Some(Intervention::Build(session.selected, selected_kind))
+    } else if session.view == 8 && pressed(KeyCode::KeyU) {
+        Some(Intervention::Upgrade(session.selected, selected_kind))
+    } else if session.view == 8 && pressed(KeyCode::KeyH) {
+        Some(Intervention::RepairInstallation(
+            session.selected,
+            selected_kind,
+        ))
+    } else if session.view == 8 && pressed(KeyCode::KeyX) {
+        Some(Intervention::CancelConstruction(
+            session.selected,
+            selected_kind,
+        ))
+    } else if pressed(KeyCode::KeyZ) {
         if session.running || session.view != 4 {
             session.message = "Pause and open Intelligence to apply advice.".into();
             return;
@@ -758,6 +779,26 @@ fn redraw(
         if session.view == 5 && ancestry.contains(&node.0) && !u.collapsed {
             sprite.color = Color::srgb(0.65, 0.45, 1.0);
         }
+        if session.view == 8 && !u.collapsed {
+            if let Some(i) = session.sim().infrastructure() {
+                let site = &i.sites()[u.id];
+                sprite.color = if !site.queue().is_empty() {
+                    Color::srgb(1., 0.75, 0.25)
+                } else if incursion::InstallationKind::ALL
+                    .iter()
+                    .any(|&k| i.level(u.id, k) > 0)
+                {
+                    Color::srgb(0.25, 0.9, 0.7)
+                } else if incursion::InstallationKind::ALL
+                    .iter()
+                    .any(|&k| site.installation(k).is_some())
+                {
+                    Color::srgb(0.8, 0.35, 0.4)
+                } else {
+                    Color::srgb(0.35, 0.48, 0.65)
+                };
+            }
+        }
         sprite.custom_size = Some(Vec2::splat(if node.0 == session.selected {
             37.0
         } else {
@@ -808,6 +849,18 @@ fn redraw(
         if transit && connection.0 != edge_idx {
             sprite.color = Color::srgb(0.8, 0.9, 1.0);
         }
+        let corridor = session.view == 8
+            && session.sim().infrastructure().is_some_and(|i| {
+                i.route_capacity(
+                    graph,
+                    session.sim().civilisations().unwrap(),
+                    session.sim().warfare(),
+                    connection.0,
+                ) > 0
+            });
+        if corridor && connection.0 != edge_idx {
+            sprite.color = Color::srgb(0.2, 0.95, 0.75);
+        }
         let incident = session.view == 5
             && session
                 .sim()
@@ -818,7 +871,7 @@ fn redraw(
             sprite.color = Color::srgb(1., 0.3, 0.75);
         }
         if let Some(size) = &mut sprite.custom_size {
-            size.y = if connection.0 == edge_idx || transit || incident {
+            size.y = if connection.0 == edge_idx || transit || incident || corridor {
                 4.0
             } else {
                 2.0
@@ -843,6 +896,7 @@ fn redraw(
         .map(|e| match e {
             incursion::Event::Story(e) => format!("{e:?}"),
             incursion::Event::Chronicle(e) => format!("{e:?}"),
+            incursion::Event::Infrastructure(e) => format!("{e:?}"),
             incursion::Event::War(e) => match e {
                 incursion::WarEvent::Battle {
                     universe, winner, ..
@@ -937,6 +991,64 @@ fn redraw(
         })
         .unwrap_or_else(|| "No events recorded".into());
     for mut text in &mut hud {
+        if session.view == 8 {
+            if let Some(i) = session.sim().infrastructure() {
+                let site = &i.sites()[u.id];
+                let society = &session.sim().civilisations().unwrap().societies()[u.id];
+                let kind = incursion::InstallationKind::ALL[session.installation_cursor];
+                let mut slots = String::new();
+                for k in incursion::InstallationKind::ALL {
+                    let state = site.installation(k).map_or("Empty".into(), |p| {
+                        format!(
+                            "L{} / {}HP / {}",
+                            p.level,
+                            p.integrity,
+                            if p.integrity == 0 {
+                                "Destroyed"
+                            } else if p.powered {
+                                "Online"
+                            } else {
+                                "Offline"
+                            }
+                        )
+                    });
+                    slots.push_str(&format!(
+                        "{} {}: {}\n",
+                        if k == kind { ">" } else { " " },
+                        k.name(),
+                        state
+                    ));
+                }
+                let queue = site
+                    .queue()
+                    .iter()
+                    .map(|p| {
+                        format!(
+                            "{} L{} / {} ticks",
+                            p.kind.name(),
+                            p.target_level,
+                            p.remaining
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let upgrade = site.installation(kind).is_some_and(|p| p.integrity > 0);
+                let research = session.sim().research().unwrap();
+                let quote = match i.quote(graph, research, u.id, kind, upgrade) {
+                    Ok((level, c)) => format!(
+                        "L{level}: {}E / {} supplies / {} credits\n{} construction ticks",
+                        c.energy, c.supplies, c.credits, c.ticks
+                    ),
+                    Err(e) => format!("Unavailable: {e:?}"),
+                };
+                let repair = incursion::Infrastructure::repair_cost();
+                **text=format!("INFRASTRUCTURE / {status}\n\n{} / #{}\nEnergy {} / Supplies {} / Credits {}\n\nINSTALLATIONS\n{}\nSELECTED / {}\n{}\n{}\nUpgrade requires {}\nRepair: {}E / {}S / {}C\n\nCONSTRUCTION QUEUE ({}/2)\n{}\n\nDelivered {} supplies / Built {}\nDestroyed {} / Upkeep {} credits\nRoute {} max throughput: {} / tick\n\n{}",u.name,u.id,session.sim().energy(),society.supplies,society.credits,slots,kind.name(),kind.description(),quote,kind.prerequisite().name(),repair.energy,repair.supplies,repair.credits,site.queue().len(),if queue.is_empty() {"Empty"} else {&queue},i.ledger().delivered,i.ledger().completed,i.ledger().destroyed,i.ledger().upkeep_credits,edge_idx,i.route_capacity(graph,session.sim().civilisations().unwrap(),session.sim().warfare(),edge_idx),session.message);
+            } else {
+                **text = "INFRASTRUCTURE\n\nSelect the Infrastructure ruleset for a new campaign."
+                    .into();
+            }
+            continue;
+        }
         if session.view == 7 && session.sim().campaign_finished() && session.replay.is_none() {
             let summary = incursion::audit::CampaignSummary::from_campaign(&session.campaign);
             let achievements = summary.achievements();
@@ -1448,7 +1560,7 @@ mod client_tests {
             .pending()
             .unwrap()
             .clone();
-        click(&mut app, 575., 95.); // Archive
+        click(&mut app, 516., 95.); // Archive
         assert_eq!(app.world().resource::<Session>().view, 5);
         click(&mut app, 425., 708.); // Focus incident
         assert_eq!(app.world().resource::<Session>().selected, incident.world);
@@ -1470,18 +1582,93 @@ mod client_tests {
         assert_eq!(s.campaign.decisions().len(), 1);
     }
     #[test]
+    fn infrastructure_build_queue_mouse_and_replay() {
+        let mut app = test_app();
+        click(&mut app, 860., 541.);
+        let id;
+        {
+            let mut s = app.world_mut().resource_mut::<Session>();
+            s.replace_campaign(
+                Campaign::with_profile(
+                    42,
+                    16,
+                    Difficulty::Story,
+                    false,
+                    Scenario::Sandbox,
+                    BalanceProfile::Infrastructure,
+                )
+                .unwrap(),
+            );
+            id = s
+                .sim()
+                .graph()
+                .universes()
+                .iter()
+                .filter(|u| u.stability >= 700 && u.population_millions >= 2000)
+                .max_by_key(|u| (u.stability, u.population_millions))
+                .unwrap()
+                .id;
+            s.selected = id;
+        }
+        click(&mut app, 787., 95.); // Build tab
+        assert_eq!(app.world().resource::<Session>().view, 8);
+        click(&mut app, 359., 708.); // Build anchor
+        assert_eq!(
+            app.world()
+                .resource::<Session>()
+                .sim()
+                .infrastructure()
+                .unwrap()
+                .sites()[id]
+                .queue()
+                .len(),
+            1
+        );
+        click(&mut app, 226., 708.); // Next installation
+        click(&mut app, 359., 708.); // Queue bastion
+        assert_eq!(
+            app.world()
+                .resource::<Session>()
+                .sim()
+                .infrastructure()
+                .unwrap()
+                .sites()[id]
+                .queue()
+                .len(),
+            2
+        );
+        click(&mut app, 755., 708.); // Cancel bastion
+        for _ in 0..4 {
+            click(&mut app, 175., 667.);
+        }
+        let s = app.world().resource::<Session>();
+        assert_eq!(
+            s.sim().infrastructure().unwrap().sites()[id]
+                .installation(incursion::InstallationKind::Anchor)
+                .unwrap()
+                .level,
+            1
+        );
+        assert_eq!(s.campaign.decisions().len(), 3);
+        click(&mut app, 475., 667.); // Replay
+        click(&mut app, 359., 708.);
+        let s = app.world().resource::<Session>();
+        assert!(s.replay.is_some());
+        assert_eq!(s.campaign.decisions().len(), 3);
+    }
+    #[test]
     fn alpha_onboarding_advice_and_next_campaign_are_explicit() {
         let mut app = test_app();
         assert_eq!(
             app.world().resource::<deck::Deck>().menu_profile,
-            BalanceProfile::Chronicles
+            BalanceProfile::Infrastructure
         );
         click(&mut app, 860., 541.); // launch default Academy
         assert_eq!(
             app.world().resource::<Session>().campaign.balance_profile(),
-            BalanceProfile::Chronicles
+            BalanceProfile::Infrastructure
         );
-        click(&mut app, 475., 95.); // Intelligence tab
+        click(&mut app, 426., 95.); // Intelligence tab
         assert_eq!(app.world().resource::<Session>().view, 4);
         assert_eq!(
             app.world().resource::<Session>().campaign.decisions().len(),

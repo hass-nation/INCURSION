@@ -14,7 +14,7 @@ use std::{
 };
 
 pub const SAVE_VERSION: u32 = 1;
-pub const RULESET_VERSION: u32 = 9;
+pub const RULESET_VERSION: u32 = 10;
 pub const MAX_SAVE_BYTES: usize = 256 * 1024;
 pub const MAX_DECISIONS: usize = 4096;
 static TEMP_NONCE: AtomicU64 = AtomicU64::new(0);
@@ -283,6 +283,7 @@ impl Campaign {
             }
             "INCURSION-SAVE 1 8" => BalanceProfile::Alpha,
             "INCURSION-SAVE 1 9" => BalanceProfile::Chronicles,
+            "INCURSION-SAVE 1 10" => BalanceProfile::Infrastructure,
             _ => return Err(SaveError::UnsupportedVersion),
         };
         let seed = parse_num(field(next(&mut lines)?, "seed")?)?;
@@ -412,7 +413,7 @@ fn checksum(bytes: &[u8]) -> u64 {
 fn classic_debug(sim: &Simulation) -> String {
     let debug = format!("{sim:?}");
     let prefix = debug
-        .strip_suffix(", balance: Classic, chronicle: None }")
+        .strip_suffix(", balance: Classic, chronicle: None, infrastructure: None }")
         .expect("classic profile encoding");
     format!("{prefix} }}")
 }
@@ -422,8 +423,14 @@ fn fingerprint(sim: &Simulation) -> u64 {
     } else if sim.balance_profile() == BalanceProfile::Alpha {
         let debug = format!("{sim:?}");
         let prefix = debug
-            .strip_suffix(", chronicle: None }")
+            .strip_suffix(", chronicle: None, infrastructure: None }")
             .expect("alpha profile encoding");
+        checksum(format!("{prefix} }}").as_bytes())
+    } else if sim.balance_profile() == BalanceProfile::Chronicles {
+        let debug = format!("{sim:?}");
+        let prefix = debug
+            .strip_suffix(", infrastructure: None }")
+            .expect("chronicles projection");
         checksum(format!("{prefix} }}").as_bytes())
     } else {
         checksum(format!("{sim:?}").as_bytes())
@@ -453,6 +460,10 @@ fn encode_action(action: &Intervention) -> String {
         Intervention::Diplomacy(f, stance) => format!("diplomacy {f} {}", stance.name()),
         Intervention::ResolveCrisis(id, choice) => format!("crisis {id} {}", choice.name()),
         Intervention::ResolveIncident(id, choice) => format!("incident {id} {}", choice.name()),
+        Intervention::Build(id, k) => format!("build {id} {}", k.name()),
+        Intervention::Upgrade(id, k) => format!("upgrade {id} {}", k.name()),
+        Intervention::RepairInstallation(id, k) => format!("repair-installation {id} {}", k.name()),
+        Intervention::CancelConstruction(id, k) => format!("cancel-construction {id} {}", k.name()),
     }
 }
 fn decode_action(s: &str) -> Result<Intervention, SaveError> {
@@ -485,6 +496,17 @@ fn decode_action(s: &str) -> Result<Intervention, SaveError> {
             parse_num(next(&mut tokens)?)?,
             parse_num(next(&mut tokens)?)?,
         ),
+        "build" | "upgrade" | "repair-installation" | "cancel-construction" => {
+            let k = next(&mut tokens)?
+                .parse::<crate::InstallationKind>()
+                .map_err(|_| SaveError::Format("installation kind"))?;
+            match op {
+                "build" => Intervention::Build(first, k),
+                "upgrade" => Intervention::Upgrade(first, k),
+                "repair-installation" => Intervention::RepairInstallation(first, k),
+                _ => Intervention::CancelConstruction(first, k),
+            }
+        }
         "incident" => Intervention::ResolveIncident(
             first,
             next(&mut tokens)?
@@ -581,6 +603,10 @@ mod tests {
             Intervention::ResolveCrisis(2, CrisisChoice::Exploit),
             Intervention::ResolveIncident(3, CrisisChoice::Protect),
             Intervention::ResolveIncident(4, CrisisChoice::Exploit),
+            Intervention::Build(1, crate::InstallationKind::Anchor),
+            Intervention::Upgrade(2, crate::InstallationKind::Bastion),
+            Intervention::RepairInstallation(3, crate::InstallationKind::Laboratory),
+            Intervention::CancelConstruction(4, crate::InstallationKind::Relay),
         ];
         actions.extend(Technology::ALL.map(|t| Intervention::DirectResearch(14, t)));
         for a in actions {
@@ -600,6 +626,8 @@ mod tests {
             "crisis 1 protect 2",
             "incident 1 ignore",
             "incident 1 protect 2",
+            "build 1 unknown",
+            "upgrade 1 relay 2",
         ] {
             assert!(decode_action(invalid).is_err());
         }

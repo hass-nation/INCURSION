@@ -319,7 +319,18 @@ pub fn layout(
                             .chronicle()
                             .and_then(|c| c.pending())
                             .is_some_and(|i| i.link == n.0);
-                    let width = if incident {
+                    let corridor = s.view == 8
+                        && s.sim().infrastructure().is_some_and(|i| {
+                            i.route_capacity(
+                                graph,
+                                s.sim().civilisations().unwrap(),
+                                s.sim().warfare(),
+                                n.0,
+                            ) > 0
+                        });
+                    let width = if corridor {
+                        3.5
+                    } else if incident {
                         if d.reduced_motion {
                             4.
                         } else {

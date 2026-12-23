@@ -200,3 +200,47 @@ Reproduce via `incursion-cli audit 130000 600 16 4 out.csv chronicles`,
 repeat with one worker, and with the `alpha` profile. The large-map command
 uses 200 seeds and 64 worlds. These are scripted policy trials, not player
 statistics.
+
+## Milestone 12: Infrastructure
+
+99 engine tests and five headless desktop tests passed locally in the
+milestone checks, including upfront cost and rejection atomicity, FIFO pause
+and cancellation, technology-gated upgrades, upkeep brownouts, repair,
+damage/destruction, conservative contested-route logistics, branch/retirement
+and actual pressure change. The authentic ruleset-9 save fixture (seed 42,
+tick 24, two commands, fingerprint `ef5f80b5d1df77c2`) re-encodes exactly.
+Forty seeded infrastructure campaigns check the infrastructure queue ledger,
+population and military formation ledgers each tick and exact save
+reconstruction. The desktop test clicks the Build tab, queues/cancels two
+facilities, advances to completion and confirms replay isolation. Both client
+feature configurations type-check; local optional audio check uses the
+installed ALSA runtime with temporary pkg-config metadata. No display or sound
+device playtest was conducted.
+
+The paired audit used seeds 150000–150899 at 16 worlds and both policies under
+Chronicles and Infrastructure; 300 of the same seeds were repeated at 64
+worlds under Infrastructure (4,200 distinct profile/policy/map-size trials).
+Every run checked replay and infrastructure invariants. Serial and four-worker
+Infrastructure CSVs matched exactly, SHA-256
+`57a12b033c5ce086a5002f7e69ad8a231b3d039ccff4e74a2fa92bd008ad0448`.
+
+| Profile / size | Observe victories | Triage victories | Triage mean survival |
+|---|---:|---:|---:|
+| Chronicles / 16 | 230/900 | 674/900 | 88.02% |
+| Infrastructure / 16 | 230/900 | 657/900 | 87.12% |
+| Infrastructure / 64 | 79/300 | 184/300 | 87.73% |
+
+On 16-world Infrastructure triage runs, the policy completed 2,424
+installations/upgrades, suffered 206 destruction events and delivered 65,704
+supply units; the 64-world sample completed 494, suffered 76 destruction
+events and delivered 25,217 units. Counts include repeated construction and
+upgrades rather than unique worlds. Observe creates no installations. The
+triage comparison lost 17 more campaigns than Chronicles: construction/upkeep
+cost and marginal benefits need human playtesting, not a claim of stronger
+strategies. The audit's triage policy changes under ruleset 10, so it does not
+isolate the causal effect of any individual facility.
+
+Reproduce with `incursion-cli audit 150000 900 16 4 out.csv infrastructure`;
+repeat with one worker or the Chronicles profile, and with 300 seeds and 64
+worlds. The historical CSV schema remains unchanged; infrastructure
+ledger totals are printed separately.

@@ -114,7 +114,7 @@ impl Default for Deck {
             block_game: true,
             virtual_key: None,
             menu_scenario: Scenario::Academy,
-            menu_profile: BalanceProfile::Chronicles,
+            menu_profile: BalanceProfile::Infrastructure,
             menu_difficulty: Difficulty::Story,
             menu_warfare: false,
             menu_seed: 42,
@@ -318,7 +318,7 @@ fn axis(c: &mut Commands, r: Rect, labels: &[(&str, Action)], screen: Screen, ga
         );
     }
 }
-const VIEWS: [&str; 8] = [
+const VIEWS: [&str; 9] = [
     "Network",
     "Civilisation",
     "Research",
@@ -327,6 +327,7 @@ const VIEWS: [&str; 8] = [
     "Archive",
     "War room",
     "Campaign",
+    "Build",
 ];
 pub fn setup(mut c: Commands) {
     let game = Screen::Game;
@@ -494,7 +495,7 @@ pub fn setup(mut c: Commands) {
         game,
         5.,
     );
-    let actions: [&[(&str, Action)]; 8] = [
+    let actions: [&[(&str, Action)]; 9] = [
         &[
             ("Stabilise • 28", Action::Key(KeyCode::KeyS)),
             ("Separate • 60", Action::Key(KeyCode::KeyD)),
@@ -546,6 +547,14 @@ pub fn setup(mut c: Commands) {
             ("Fund", Action::Key(KeyCode::KeyG)),
             ("Protect", Action::Key(KeyCode::KeyL)),
             ("Exploit", Action::Key(KeyCode::KeyK)),
+        ],
+        &[
+            ("Previous", Action::Key(KeyCode::KeyQ)),
+            ("Next", Action::Key(KeyCode::KeyE)),
+            ("Build", Action::Key(KeyCode::KeyB)),
+            ("Upgrade", Action::Key(KeyCode::KeyU)),
+            ("Repair", Action::Key(KeyCode::KeyH)),
+            ("Cancel", Action::Key(KeyCode::KeyX)),
         ],
     ];
     for (i, row) in actions.iter().enumerate() {
@@ -753,7 +762,7 @@ pub fn setup(mut c: Commands) {
     text(
         &mut c,
         Point::new(52., 750.),
-        "v1.1 CHRONICLES  /  Deterministic campaigns · Original universe simulation",
+        "v1.2 INFRASTRUCTURE  /  Deterministic campaigns · Original universe simulation",
         13.,
         MUTED,
         52.,
@@ -793,6 +802,14 @@ fn enabled(a: Action, d: &Deck, s: &Session) -> bool {
         Action::Key(k) if is_game_command(k) => {
             if s.replay.is_some() || s.sim().campaign_finished() {
                 return false;
+            }
+            if s.view == 8
+                && matches!(
+                    k,
+                    KeyCode::KeyB | KeyCode::KeyU | KeyCode::KeyH | KeyCode::KeyX
+                )
+            {
+                return s.sim().infrastructure().is_some();
             }
             if k == KeyCode::KeyZ {
                 return !s.running && s.view == 4;
@@ -840,7 +857,8 @@ fn activate(a: Action, d: &mut Deck, s: &mut Session) {
         Action::Autosave => d.autosave = !d.autosave,
         Action::Profile => {
             d.menu_profile = match d.menu_profile {
-                BalanceProfile::Chronicles => BalanceProfile::Classic,
+                BalanceProfile::Infrastructure => BalanceProfile::Classic,
+                BalanceProfile::Chronicles => BalanceProfile::Infrastructure,
                 BalanceProfile::Classic => BalanceProfile::Alpha,
                 BalanceProfile::Alpha => BalanceProfile::Chronicles,
             }
@@ -1168,6 +1186,7 @@ pub fn refresh(
                     4 => "Red forecast losses · Orange critical links",
                     5 if sim.chronicle().is_some() => "Cyan assembly · Gold exchange · Violet enclave · Green observatory · Pink incident",
                     5 => "Violet ancestry · Gold selected link",
+                    8 => "Gold builds · Green online / corridors · Red offline",
                     _ => "Cyan healthy · Amber contact · Red critical",
                 }
             ),

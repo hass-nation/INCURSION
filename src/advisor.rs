@@ -79,6 +79,10 @@ fn run_future(mut sim: Simulation, initial_lost: u64) -> (Projection, i64) {
 }
 pub fn action_label(a: &Intervention) -> String {
     match *a {
+        Intervention::Build(id, k) => format!("Build {} at #{id}", k.name()),
+        Intervention::Upgrade(id, k) => format!("Upgrade {} at #{id}", k.name()),
+        Intervention::RepairInstallation(id, k) => format!("Repair {} at #{id}", k.name()),
+        Intervention::CancelConstruction(id, k) => format!("Cancel {} at #{id}", k.name()),
         Intervention::Stabilise(i) => format!("Stabilise reality #{i}"),
         Intervention::Separate(i) => format!("Separate link #{i}"),
         Intervention::Mediate(i) => format!("Mediate link #{i}"),
@@ -90,6 +94,84 @@ pub fn action_label(a: &Intervention) -> String {
         Intervention::Diplomacy(i, stance) => format!("{} with faction #{i}", stance.name()),
         _ => format!("{a:?}"),
     }
+}
+/// Bounded strategic candidates: exposed worlds, civic supply deficits and
+/// active research sites. All are validated by the usual intervention path.
+pub fn infrastructure_candidates(s: &Simulation) -> Vec<Intervention> {
+    use crate::InstallationKind::*;
+    let Some(i) = s.infrastructure() else {
+        return Vec::new();
+    };
+    let g = s.graph();
+    let c = s.civilisations().unwrap();
+    let r = s.research().unwrap();
+    let mut risk: Vec<_> = g
+        .universes()
+        .iter()
+        .filter(|u| !u.collapsed && u.stability >= 400)
+        .map(|u| {
+            let pressure = g
+                .incident_links(u.id)
+                .unwrap()
+                .iter()
+                .map(|&idx| g.links()[idx].pressure)
+                .max()
+                .unwrap_or(0);
+            (u.id, pressure, u.stability)
+        })
+        .collect();
+    risk.sort_by_key(|&(id, p, stability)| (Reverse(p), stability, id));
+    let mut out = Vec::new();
+    let mut proposal = |id: usize, kind: crate::InstallationKind| {
+        if let Some(station) = i.sites()[id].installation(kind).filter(|s| s.integrity > 0) {
+            if station.integrity < 650 {
+                out.push(Intervention::RepairInstallation(id, kind));
+            } else if i.quote(g, r, id, kind, true).is_ok() {
+                out.push(Intervention::Upgrade(id, kind));
+            }
+        } else if i.quote(g, r, id, kind, false).is_ok() {
+            out.push(Intervention::Build(id, kind));
+        }
+    };
+    for &(id, _, _) in risk.iter().take(2) {
+        proposal(id, Anchor);
+        proposal(id, Bastion);
+    }
+    // Prefer a relay on a sufficiently supplied world beside undersupplied
+    // neighbors; it can deliver even if the recipient cannot afford a station.
+    if let Some(&(id, _, _)) = risk
+        .iter()
+        .filter(|&&(id, _, _)| c.societies()[id].supplies >= Relay.cost(1).supplies)
+        .max_by_key(|&&(id, _, _)| {
+            let deficit: u32 = g
+                .incident_links(id)
+                .unwrap()
+                .iter()
+                .filter_map(|&idx| {
+                    let l = &g.links()[idx];
+                    let other = if l.a == id { l.b } else { l.a };
+                    if l.separated || l.pressure > 750 || g.universes()[other].collapsed {
+                        return None;
+                    }
+                    Some(
+                        (g.universes()[other].population_millions.div_ceil(120) * 2)
+                            .saturating_sub(c.societies()[other].supplies),
+                    )
+                })
+                .sum();
+            (deficit, c.societies()[id].supplies, Reverse(id))
+        })
+    {
+        proposal(id, Relay);
+    }
+    if let Some(&(id, _, _)) = risk
+        .iter()
+        .filter(|&&(id, _, _)| r.labs()[id].completed() < TECH_COUNT)
+        .max_by_key(|&&(id, _, st)| (c.societies()[id].credits, st, Reverse(id)))
+    {
+        proposal(id, Laboratory);
+    }
+    out
 }
 fn candidates(s: &Simulation) -> Vec<(Intervention, &'static str)> {
     let mut out = Vec::new();
@@ -150,6 +232,9 @@ fn candidates(s: &Simulation) -> Vec<(Intervention, &'static str)> {
     for (i, _) in links.iter().take(5) {
         out.push((Intervention::Separate(*i), "Incursion pressure"));
         out.push((Intervention::Mediate(*i), "Preserve cooperation"));
+    }
+    for a in infrastructure_candidates(s).into_iter().take(6) {
+        out.push((a, "Long-term infrastructure"));
     }
     if let Some(t) = s.timeline() {
         if let Some(u) = g

@@ -1,4 +1,4 @@
-# Desktop command deck (1.1 alpha)
+# Desktop command deck (1.2 alpha)
 
 The optional Bevy 0.15 client is a presentation of the same deterministic
 campaign that the CLI runs. It does not introduce new simulation rules,
@@ -23,7 +23,7 @@ The map covers the left side of the command deck. Click a world or link,
 right-drag the viewport and scroll to zoom around the cursor. The plus/minus
 buttons zoom about the map center; Fit map restores the starting view.
 The selection caption, pressure, active objective or crisis, command feedback
-and four global indicators provide context. The eight telemetry tabs change
+and four global indicators provide context. The nine telemetry tabs change
 the contextual command buttons without changing simulation state. Replay is
 read-only: intervention buttons are disabled while viewing a snapshot.
 The same keyboard shortcuts remain supported; Escape exits replay.
@@ -58,6 +58,6 @@ transient animation history on campaign replacement or replay navigation.
 The interface uses a fixed 1280 × 800 logical canvas, mouse and keyboard, and
 procedurally generated 2D art. It has no mobile, accessibility-navigation,
 resizable-window, or 3D mode. Opening the menu pauses; optional automatic checkpoints run at tick intervals, not on menu entry.
-Classic ruleset 7 and Alpha ruleset 8 remain supported; new desktop campaigns default to Chronicles ruleset 9. The [Archive and incident controls](chronicles.md) expose cultural history and capstones, and preserve replay isolation. The [alpha guide](alpha.md) explains onboarding and command advice. Audio playback and actual GPU
+Classic ruleset 7 and Alpha ruleset 8 remain supported; Chronicles ruleset 9 also remains supported; new desktop campaigns default to Infrastructure ruleset 10. The [Build tab](infrastructure.md) uses the same validated journal commands and displays construction, facilities and supply corridors. The [Archive and incident controls](chronicles.md) expose cultural history and capstones, and preserve replay isolation. The [alpha guide](alpha.md) explains onboarding and command advice. Audio playback and actual GPU
 rendering require suitable devices; the headless ECS tests exercise input
 and state changes without claiming a rendered or audible playtest.

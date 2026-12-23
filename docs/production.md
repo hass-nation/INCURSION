@@ -1,4 +1,4 @@
-# Production candidate (1.1 alpha)
+# Production candidate (1.2 alpha)
 
 ## Download and launch
 
@@ -61,7 +61,7 @@ incursion-cli slots recover 1 recovered.save
 incursion-cli stats recovered.save
 ```
 
-Save format remains unchanged. Classic campaigns use ruleset 7; Alpha uses ruleset 8; Chronicles uses ruleset 9. The campaign summary
+Save format remains unchanged. Classic campaigns use ruleset 7; Alpha uses ruleset 8; Chronicles uses ruleset 9; Infrastructure uses ruleset 10. The campaign summary
 includes population survival, entropy, mission progress, battles, decisions,
 and campaign-local accomplishments derived from current state (not a global
 achievement service).
