@@ -87,3 +87,27 @@ At tick 30 the save had 18 living realities, five battles, three captures,
 and zero population loss. These are deterministic test scenarios, not a
 claim that difficulty or military strategies are balanced. The desktop
 client was type-checked, not visually playtested.
+
+## Milestone 7 (0.7)
+
+Local verification: 64 tests passed (56 prior plus three story unit tests and
+five story integration tests); formatting and Bevy client type-check passed.
+The story tests cover tutorial actions and one-time rewards, crisis choices,
+deadline and lost-route effects, insufficient energy, three victory epilogues,
+genuine version 5/6 save fixtures, read-only forecasts, and 24 seeded story
+campaigns with population conservation and precise journal reconstruction.
+
+Seed 42, 16 initial realities:
+
+| Scenario / policy | Difficulty | Final tick | Completed missions | Ending | Population lost (million) |
+|---|---|---:|---:|---|---:|
+| Academy auto | Story | 10 | 4 | Ongoing | 0 |
+| Fracture observe to 12, protect crisis 0, resume auto | Standard | 150 | 3 | Concord | 14,066 |
+| Exodus auto | Story | 150 | 4 | Continuity | 0 |
+| Cold War auto | Standard | 150 | 3 | Concord | 18,726 |
+
+The Fracture save reconstructed tick 12 including *all* accepted decisions
+at that tick (including the first command issued by the resumed auto policy).
+Different choices change pressure, energy and longer-lived effects rather than
+only changing text. These deterministic examples are not claims of universal
+scenario balance. The desktop was type-checked, not visually playtested.

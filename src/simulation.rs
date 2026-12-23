@@ -5,6 +5,7 @@ use crate::{
     DEPLOY_ENERGY, DIPLOMACY_ENERGY, EXPEDITION_COST, MAX_PRESSURE, MAX_STABILITY, MEDIATE_COST,
     MERGE_COST, PURGE_COST, RECRUIT_ENERGY, RESEARCH_GRANT_COST,
 };
+use crate::{CrisisChoice, Scenario, Story, StoryError, StoryEvent};
 use std::collections::VecDeque;
 
 pub const ENERGY_CAP: u32 = 150;
@@ -15,6 +16,7 @@ pub const SEPARATE_COST: u32 = 60;
 pub enum Event {
     Civil(CivilEvent),
     War(WarEvent),
+    Story(StoryEvent),
     Research(ResearchEvent),
     Timeline(TimelineEvent),
     StageChanged {
@@ -54,6 +56,7 @@ pub enum Intervention {
     Recruit(UniverseId),
     Deploy(UniverseId, usize, u32),
     Diplomacy(FactionId, Stance),
+    ResolveCrisis(usize, CrisisChoice),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,6 +68,7 @@ pub enum ActionError {
     Research(ResearchError),
     Timeline(TimelineError),
     War(WarError),
+    Story(StoryError),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,6 +82,7 @@ pub struct Simulation {
     research: Option<Research>,
     timeline: Option<Timeline>,
     warfare: Option<Warfare>,
+    story: Option<Story>,
 }
 
 impl Simulation {
@@ -98,6 +103,7 @@ impl Simulation {
             research: None,
             timeline: None,
             warfare: None,
+            story: None,
         }
     }
     /// Enable the political/economic layer while retaining the same physics.
@@ -131,6 +137,38 @@ impl Simulation {
         let mut sim = Self::with_difficulty(graph, seed, difficulty);
         sim.warfare = Some(warfare);
         sim
+    }
+    pub(crate) fn with_scenario(
+        mut graph: Graph,
+        seed: u64,
+        difficulty: Difficulty,
+        warfare: bool,
+        scenario: Scenario,
+    ) -> Self {
+        scenario.prepare(&mut graph, seed);
+        let mut sim = if warfare {
+            Self::with_warfare(graph, seed, difficulty)
+        } else {
+            Self::with_difficulty(graph, seed, difficulty)
+        };
+        if scenario != Scenario::Sandbox {
+            sim.story = Some(Story::new(scenario, seed));
+            sim.update_story(None);
+        }
+        sim
+    }
+    pub fn story(&self) -> Option<&Story> {
+        self.story.as_ref()
+    }
+    fn update_story(&mut self, action: Option<&Intervention>) {
+        if let Some(mut story) = self.story.take() {
+            let (events, reward) = story.observe(self, action);
+            self.story = Some(story);
+            self.energy = (self.energy + reward).min(ENERGY_CAP);
+            for e in events {
+                self.log(Event::Story(e));
+            }
+        }
     }
     pub fn warfare(&self) -> Option<&Warfare> {
         self.warfare.as_ref()
@@ -207,6 +245,18 @@ impl Simulation {
         if self.campaign_finished() {
             return Err(ActionError::Timeline(TimelineError::Finished));
         }
+        if let Intervention::ResolveCrisis(id, choice) = action {
+            let story = self
+                .story
+                .as_mut()
+                .ok_or(ActionError::Story(StoryError::Disabled))?;
+            let event = story
+                .resolve(&mut self.graph, &mut self.energy, self.tick, id, choice)
+                .map_err(ActionError::Story)?;
+            self.log(Event::Story(event));
+            self.update_story(Some(&action));
+            return Ok(());
+        }
         let war_cost = match action {
             Intervention::Recruit(_) => Some(RECRUIT_ENERGY),
             Intervention::Deploy(..) => Some(DEPLOY_ENERGY),
@@ -233,6 +283,7 @@ impl Simulation {
             self.energy -= cost;
             self.log(Event::War(event));
             self.sync_warfare();
+            self.update_story(Some(&action));
             return Ok(());
         }
         let timeline_action = match action {
@@ -272,10 +323,12 @@ impl Simulation {
             }
             self.close_inactive_treaties();
             self.sync_warfare();
+            self.update_story(Some(&action));
             return Ok(());
         }
         let event = match action {
-            Intervention::Recruit(_)
+            Intervention::ResolveCrisis(..)
+            | Intervention::Recruit(_)
             | Intervention::Deploy(..)
             | Intervention::Diplomacy(..)
             | Intervention::Branch(_)
@@ -417,6 +470,7 @@ impl Simulation {
         self.log(event);
         self.close_inactive_treaties();
         self.sync_warfare();
+        self.update_story(Some(&action));
         Ok(())
     }
 
@@ -439,6 +493,12 @@ impl Simulation {
             }
         }
         self.sync_warfare();
+        if let Some(story) = &mut self.story {
+            let events = story.before_tick(&mut self.graph, self.tick);
+            for e in events {
+                self.log(Event::Story(e));
+            }
+        }
         for u in &mut self.graph.universes {
             if !u.collapsed {
                 u.phase = (u.phase + u.drift).rem_euclid(1000);
@@ -499,7 +559,11 @@ impl Simulation {
                 + self
                     .warfare
                     .as_ref()
-                    .map_or(0, |w| w.pressure_bias(l.a, l.b, index));
+                    .map_or(0, |w| w.pressure_bias(l.a, l.b, index))
+                + self
+                    .story
+                    .as_ref()
+                    .map_or(0, |s| s.pressure_bias(index, self.tick));
             l.pressure = (i32::from(l.pressure) + change).clamp(0, i32::from(MAX_PRESSURE)) as u16;
             let new = l.stage();
             if old != new {
@@ -537,6 +601,7 @@ impl Simulation {
             }
         }
         self.sync_warfare();
+        self.update_story(None);
     }
 
     /// Each frontier collapses simultaneously. Each severed edge shocks a still-live

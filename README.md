@@ -2,7 +2,7 @@
 
 **Every reality has a fault line.** An original strategy simulation about an interdimensional authority trying to keep interconnected realities alive.
 
-INCURSION 0.6 introduces three competing multiversal powers, territorial control, autonomous fleets, strategic diplomacy and military-driven dimensional instability, alongside the deterministic campaign and 2D Bevy command map. Universes drift out of alignment, shared links accumulate pressure, and a dying universe can send destructive shocks through its neighbours. Limited energy forces you to choose which connections to sever and which realities to stabilise.
+INCURSION 0.7 adds selectable narrative campaigns, a guided Academy, procedural objectives, consequential crises and six endings atop the warfare and multi-layer deterministic simulation. Universes drift out of alignment, shared links accumulate pressure, and a dying universe can send destructive shocks through its neighbours. Limited energy forces you to choose which connections to sever and which realities to stabilise.
 
 ## Run
 
@@ -28,7 +28,7 @@ For the desktop client, install the platform dependencies described in the [Bevy
 cargo run --release --features client --bin incursion
 ```
 
-The desktop campaign starts paused with warfare, timeline dynamics, research and autonomous civilisations enabled. Headless `observe` and `defend` retain the original physics-only rules; `civilisations` enables self-governing factions, while `council` combines them with the forecasting intervention policy. The new `frontier` mode runs autonomous research and surveys; `director` adds global forecasting interventions. `timeline` runs the 150-tick dynamic-graph campaign without global player actions; `campaign` activates the forecasting controller. The optional `warfare` mode observes autonomous military factions; `warfront` adds the Authority forecasting policy. The map shows interconnected realities (diamonds), live coupling (lines), and a command panel with the selected reality, connection, and latest event.
+The desktop starts paused in Fracture, with warfare, timeline dynamics, research and autonomous civilisations enabled. Press O before starting to choose Academy, Sandbox, Exodus or Cold War. Headless `observe` and `defend` retain the original physics-only rules; `civilisations` enables self-governing factions, while `council` combines them with the forecasting intervention policy. The new `frontier` mode runs autonomous research and surveys; `director` adds global forecasting interventions. `timeline` runs the 150-tick dynamic-graph campaign without global player actions; `campaign` activates the forecasting controller. The optional `warfare` mode observes autonomous military factions; `warfront` adds the Authority forecasting policy. The map shows interconnected realities (diamonds), live coupling (lines), and a command panel with the selected reality, connection, and latest event.
 
 | Key | Action |
 |---|---|
@@ -40,7 +40,7 @@ The desktop campaign starts paused with warfare, timeline dynamics, research and
 | D | Separate a non-quiet connection permanently; costs 60 energy |
 | A | Deliver supplies and cohesion aid (20 energy) |
 | M | Mediate selected connection (+35 trust, 15 energy) |
-| F | Cycle physics, civilisation, research, timeline, intelligence, genealogy and War Room |
+| F | Cycle physics, civilisation, research, timeline, intelligence, genealogy, War Room and Campaign |
 | Q / E | Select technology |
 | P / U | Prioritise selected technology / restore autonomous research |
 | G | Grant up to 35 insight (24 energy) |
@@ -53,7 +53,10 @@ The desktop campaign starts paused with warfare, timeline dynamics, research and
 | [ / ] | Move five ticks in read-only replay |
 | Esc | Return to live campaign |
 | Y | Cycle difficulty before any ticks or commands |
-| T | Toggle warfare before any ticks or commands |
+| T | Toggle warfare before any ticks or commands (compatible scenarios) |
+| O | Cycle scenario before any ticks or commands |
+| I | Focus current crisis or targeted mission |
+| L / K | Protect / exploit pending crisis |
 | C | Recruit 12 formations (12 energy, 24 treasury) |
 | V | Deploy half the selected owned garrison along selected link (8 energy) |
 | 1 / 2 / 3 | Peace / Alliance / War with selected faction (15 energy) |
@@ -62,6 +65,7 @@ Blue/green realities are healthy; redder ones are unstable; grey ones are collap
 
 ## Code map
 
+- `src/story.rs`: scenario setup, chapter goals, crisis decisions, narrative endings.
 - `src/warfare.rs`: weighted territory assignment, fleet transit, symmetric faction treaties, military AI and battles.
 - `src/persistence.rs`: versioned deterministic save, validation and decision replay.
 - `src/intelligence.rs`: non-mutating conditional forecasts and risk ranking.
@@ -107,3 +111,7 @@ See [campaign persistence](docs/persistence.md) for the file format, difficulty 
 ## Multiversal warfare
 
 See [warfare mechanics](docs/warfare.md) for territory, fleet combat, diplomacy, AI, controls and the persistent command-line War Room.
+
+## Campaigns and narrative
+
+Read [scenario and narrative rules](docs/story.md) for the Academy, chapter progression, crisis trade-offs, endings and CLI examples.

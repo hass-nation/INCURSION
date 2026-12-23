@@ -1,0 +1,14 @@
+INCURSION-SAVE 1 6
+seed 42
+count 16
+difficulty standard
+warfare on
+tick 20
+decisions 5
+0 recruit 5
+7 deploy 10 17 27
+9 deploy 8 18 31
+12 fund 1
+13 separate 6
+state 58e890908fb0073b
+checksum 05bd4576b7f8f0e8
