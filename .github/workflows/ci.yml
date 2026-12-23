@@ -42,6 +42,14 @@ jobs:
           cargo run --release --locked --bin incursion-cli -- audit 0 150 16 1 /tmp/audit-serial.csv
           cargo run --release --locked --bin incursion-cli -- audit 0 150 16 4 /tmp/audit-parallel.csv
           cmp /tmp/audit-serial.csv /tmp/audit-parallel.csv
+      - name: Alpha balance and adviser smoke tests
+        run: |
+          cargo run --release --locked --bin incursion-cli -- audit 100000 150 16 1 /tmp/alpha-serial.csv alpha
+          cargo run --release --locked --bin incursion-cli -- audit 100000 150 16 4 /tmp/alpha-parallel.csv alpha
+          cmp /tmp/alpha-serial.csv /tmp/alpha-parallel.csv
+          cargo run --locked --bin incursion-cli -- alpha academy 42 16 story 10 /tmp/alpha.save advisor
+          cargo run --locked --bin incursion-cli -- advise /tmp/alpha.save
+          cargo run --locked --bin incursion-cli -- replay /tmp/alpha.save 5
       - name: Managed save smoke test
         env:
           INCURSION_DATA_DIR: /tmp/incursion-managed

@@ -4,7 +4,7 @@ use crate::{
     generate, ActionError, Difficulty, GraphError, Intervention, Simulation, Stance, Technology,
     MAX_UNIVERSES,
 };
-use crate::{CrisisChoice, Scenario};
+use crate::{BalanceProfile, CrisisChoice, Scenario};
 use std::{
     fmt,
     fs::{self, File, OpenOptions},
@@ -14,7 +14,7 @@ use std::{
 };
 
 pub const SAVE_VERSION: u32 = 1;
-pub const RULESET_VERSION: u32 = 7;
+pub const RULESET_VERSION: u32 = 8;
 pub const MAX_SAVE_BYTES: usize = 256 * 1024;
 pub const MAX_DECISIONS: usize = 4096;
 static TEMP_NONCE: AtomicU64 = AtomicU64::new(0);
@@ -105,6 +105,23 @@ impl Campaign {
         warfare: bool,
         scenario: Scenario,
     ) -> Result<Self, SaveError> {
+        Self::with_profile(
+            seed,
+            count,
+            difficulty,
+            warfare,
+            scenario,
+            BalanceProfile::Classic,
+        )
+    }
+    pub fn with_profile(
+        seed: u64,
+        count: usize,
+        difficulty: Difficulty,
+        warfare: bool,
+        scenario: Scenario,
+        profile: BalanceProfile,
+    ) -> Result<Self, SaveError> {
         if !scenario.valid_mode(warfare) {
             return Err(SaveError::Format("scenario incompatible with warfare mode"));
         }
@@ -115,9 +132,12 @@ impl Campaign {
             difficulty,
             warfare,
             scenario,
-            sim: Simulation::with_scenario(graph, seed, difficulty, warfare, scenario),
+            sim: Simulation::with_scenario(graph, seed, difficulty, warfare, scenario, profile),
             decisions: Vec::new(),
         })
+    }
+    pub fn balance_profile(&self) -> BalanceProfile {
+        self.sim.balance_profile()
     }
     pub fn scenario(&self) -> Scenario {
         self.scenario
@@ -167,6 +187,7 @@ impl Campaign {
             self.difficulty,
             self.warfare,
             self.scenario,
+            self.balance_profile(),
             tick,
             &self.decisions[..cutoff],
         )
@@ -177,13 +198,14 @@ impl Campaign {
         difficulty: Difficulty,
         warfare: bool,
         scenario: Scenario,
+        profile: BalanceProfile,
         end: u64,
         decisions: &[Decision],
     ) -> Result<Simulation, SaveError> {
         if end > difficulty.rules().ticks || decisions.len() > MAX_DECISIONS {
             return Err(SaveError::TickOutOfRange);
         }
-        let mut sim = Self::with_scenario(seed, count, difficulty, warfare, scenario)?.sim;
+        let mut sim = Self::with_profile(seed, count, difficulty, warfare, scenario, profile)?.sim;
         for (index, d) in decisions.iter().enumerate() {
             if d.tick < sim.tick() || d.tick > end {
                 return Err(SaveError::Format("decision ordering or tick"));
@@ -218,7 +240,8 @@ impl Campaign {
         if self.decisions.len() > MAX_DECISIONS {
             return Err(SaveError::JournalFull);
         }
-        let mut body=format!("INCURSION-SAVE {SAVE_VERSION} {RULESET_VERSION}\nseed {}\ncount {}\ndifficulty {}\nwarfare {}\nscenario {}\ntick {}\ndecisions {}\n",self.seed,self.count,self.difficulty.name(),if self.warfare{ "on" }else{ "off" },self.scenario.name(),self.sim.tick(),self.decisions.len());
+        let ruleset = self.balance_profile().ruleset();
+        let mut body=format!("INCURSION-SAVE {SAVE_VERSION} {ruleset}\nseed {}\ncount {}\ndifficulty {}\nwarfare {}\nscenario {}\ntick {}\ndecisions {}\n",self.seed,self.count,self.difficulty.name(),if self.warfare{ "on" }else{ "off" },self.scenario.name(),self.sim.tick(),self.decisions.len());
         for d in &self.decisions {
             body.push_str(&format!("{} {}\n", d.tick, encode_action(&d.action)));
         }
@@ -254,9 +277,13 @@ impl Campaign {
         let header = lines.next().ok_or(SaveError::Format("header"))?;
         let legacy = header == "INCURSION-SAVE 1 5";
         let v6 = header == "INCURSION-SAVE 1 6";
-        if !legacy && !v6 && header != format!("INCURSION-SAVE {SAVE_VERSION} {RULESET_VERSION}") {
-            return Err(SaveError::UnsupportedVersion);
-        }
+        let profile = match header {
+            "INCURSION-SAVE 1 5" | "INCURSION-SAVE 1 6" | "INCURSION-SAVE 1 7" => {
+                BalanceProfile::Classic
+            }
+            "INCURSION-SAVE 1 8" => BalanceProfile::Alpha,
+            _ => return Err(SaveError::UnsupportedVersion),
+        };
         let seed = parse_num(field(next(&mut lines)?, "seed")?)?;
         let count: usize = parse_num(field(next(&mut lines)?, "count")?)?;
         if !(2..=MAX_UNIVERSES).contains(&count) {
@@ -304,9 +331,11 @@ impl Campaign {
         if lines.next().is_some() {
             return Err(SaveError::Format("extra lines"));
         }
-        let sim = Self::reconstruct(seed, count, difficulty, warfare, scenario, end, &decisions)?;
+        let sim = Self::reconstruct(
+            seed, count, difficulty, warfare, scenario, profile, end, &decisions,
+        )?;
         let actual = if legacy || v6 {
-            let debug = format!("{sim:?}");
+            let debug = classic_debug(&sim);
             let prefix = debug
                 .strip_suffix(", story: None }")
                 .ok_or(SaveError::StateMismatch)?;
@@ -379,8 +408,19 @@ fn checksum(bytes: &[u8]) -> u64 {
 /// Full authoritative state (including ledgers, event ring, private research
 /// progress and mission rolls). Debug representation is version-scoped, not
 /// an interchange protocol; bump RULESET_VERSION on any change to it.
+fn classic_debug(sim: &Simulation) -> String {
+    let debug = format!("{sim:?}");
+    let prefix = debug
+        .strip_suffix(", balance: Classic }")
+        .expect("classic profile encoding");
+    format!("{prefix} }}")
+}
 fn fingerprint(sim: &Simulation) -> u64 {
-    checksum(format!("{sim:?}").as_bytes())
+    if sim.balance_profile() == BalanceProfile::Classic {
+        checksum(classic_debug(sim).as_bytes())
+    } else {
+        checksum(format!("{sim:?}").as_bytes())
+    }
 }
 fn tech_code(t: Technology) -> usize {
     Technology::ALL

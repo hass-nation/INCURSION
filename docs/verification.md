@@ -148,3 +148,22 @@ remains version 7 and existing saves are unchanged. Windows and Linux
 packaging jobs build the release binaries, run engine tests and execute
 the packaged-platform CLI audit. Visual and audio device testing, installer
 signing, a persistent settings file and human balance testing are outstanding.
+
+## Playable alpha (1.0.0-alpha.1)
+
+Local verification: 79 engine tests and three headless Bevy client tests
+passed, including explicit Academy lesson advice, campaign progression,
+unchanged legacy replay, and Alpha save reconstruction. Formatting and
+both desktop feature configurations type-check. The audio check uses the
+same temporary ALSA metadata described above. The genuine v0.7 save fixture
+(seed 42, 24 ticks, seven decisions) round-trips byte-for-byte with its
+original fingerprint `511eb5ae552661d7`. The original Classic audit over
+seeds 0–2999 also reproduced the v0.9 CSV SHA-256
+`6821acbe40f231f283dec046e9834087bd822357ab1e2cb570159df89405ba67`.
+
+The [held-out calibration](balance-alpha.md) ran 12,600 distinct
+profile/policy/map-size trials with exact serial/parallel reproduction.
+The command advisor is deterministic and non-mutating; the player must
+explicitly apply its suggestion. These tests are not human playtesting.
+Actual graphical rendering, physical audio, subjective balance and final
+platform package verification remain separate release gates.

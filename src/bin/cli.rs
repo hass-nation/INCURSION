@@ -1,8 +1,8 @@
 #[path = "cli/production.rs"]
 mod production;
 use incursion::{
-    generate, Campaign, CrisisChoice, Difficulty, Goal, IntelReport, Intervention, Lesson,
-    Scenario, Simulation, Stage, Stance, AUTHORITY,
+    generate, BalanceProfile, Campaign, CrisisChoice, Difficulty, Goal, IntelReport, Intervention,
+    Lesson, Scenario, Simulation, Stage, Stance, AUTHORITY,
 };
 
 fn forecast(sim: &Simulation) -> i64 {
@@ -219,6 +219,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("audit") => return production::audit_command(&args),
         Some("slots") => return production::slots_command(&args),
         Some("stats") => return production::stats_command(&args),
+        Some("advise") => return production::advise_command(&args),
         Some("--version") => {
             println!("INCURSION {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
@@ -227,7 +228,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if matches!(
         args.first().map(String::as_str),
-        Some("record" | "record-war" | "story" | "resume" | "replay" | "inspect" | "order")
+        Some(
+            "record" | "record-war" | "story" | "alpha" | "resume" | "replay" | "inspect" | "order"
+        )
     ) {
         return campaign_command(&args);
     }
@@ -235,8 +238,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!(
             "incursion-cli [seed] [ticks] [observe|defend|civilisations|council|frontier|director|timeline|campaign|warfare|warfront]"
         );
-        println!("story <scenario> <seed> <count> <difficulty> <ticks> <file> [auto|observe]\nrecord / record-war <seed> <count> <difficulty> <ticks> <file> [auto|observe]\nresume <file> <ticks> [auto|observe]\nreplay <file> <tick>\ninspect <file> [universe-id]\norder <file> recruit <world> | deploy <world> <link> <units> | diplomacy <faction> <peace|alliance|war> | crisis <id> <protect|exploit> | stabilise <world> | mediate <link> | fund <world>");
-        println!("audit <first-seed> <seed-count> <worlds> <workers> <csv-file>\nslots list | import/export/recover <slot> <file>\nstats <save-file>");
+        println!("story / alpha <scenario> <seed> <count> <difficulty> <ticks> <file> [auto|observe|triage|advisor]\nrecord / record-war <seed> <count> <difficulty> <ticks> <file> [auto|observe]\nresume <file> <ticks> [auto|observe]\nreplay <file> <tick>\ninspect <file> [universe-id]\norder <file> recruit <world> | deploy <world> <link> <units> | diplomacy <faction> <peace|alliance|war> | crisis <id> <protect|exploit> | stabilise <world> | mediate <link> | fund <world>");
+        println!("audit <first-seed> <seed-count> <worlds> <workers> <csv-file> [classic|alpha]\nadvise <save-file>\nslots list | import/export/recover <slot> <file>\nstats <save-file>");
         return Ok(());
     }
     let seed = args.first().map(|a| a.parse()).transpose()?.unwrap_or(42);
@@ -344,19 +347,33 @@ fn advance_campaign(
     ticks: u64,
     policy: Option<&String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let auto = match policy.map(String::as_str).unwrap_or("observe") {
-        "auto" => true,
-        "observe" => false,
-        _ => return Err("expected auto or observe".into()),
-    };
+    let policy = policy.map(String::as_str).unwrap_or("observe");
+    if !matches!(policy, "auto" | "observe" | "triage" | "advisor") {
+        return Err("expected auto, observe, triage or advisor".into());
+    }
     for _ in 0..ticks.min(c.difficulty().rules().ticks) {
         if c.simulation().campaign_finished() {
             break;
         }
-        if auto {
-            if let Some(action) = choose_action(c.simulation()) {
-                c.intervene(action).map_err(|e| format!("{e:?}"))?;
+        match policy {
+            "auto" => {
+                if let Some(action) = choose_action(c.simulation()) {
+                    c.intervene(action).map_err(|e| format!("{e:?}"))?;
+                }
             }
+            "triage" => {
+                for action in incursion::audit::triage(c.simulation()) {
+                    if c.intervene(action).is_ok() {
+                        break;
+                    }
+                }
+            }
+            "advisor" => {
+                if let Some(r) = incursion::advisor::advise(c.simulation()) {
+                    c.intervene(r.action).map_err(|e| format!("{e:?}"))?;
+                }
+            }
+            _ => {}
         }
         c.step();
     }
@@ -440,14 +457,19 @@ fn report(sim: &Simulation) {
 }
 fn campaign_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     match (args[0].as_str(), args.len()) {
-        ("story", 7 | 8) => {
+        ("story" | "alpha", 7 | 8) => {
             let scenario: Scenario = args[1].parse()?;
-            let mut c = Campaign::with_scenario(
+            let mut c = Campaign::with_profile(
                 args[2].parse()?,
                 args[3].parse()?,
                 args[4].parse()?,
                 scenario == Scenario::ColdWar,
                 scenario,
+                if args[0] == "alpha" {
+                    BalanceProfile::Alpha
+                } else {
+                    BalanceProfile::Classic
+                },
             )?;
             advance_campaign(&mut c, args[5].parse()?, args.get(7))?;
             c.save(&args[6])?;

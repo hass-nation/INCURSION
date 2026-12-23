@@ -1,0 +1,17 @@
+INCURSION-SAVE 1 7
+seed 42
+count 16
+difficulty standard
+warfare off
+scenario fracture
+tick 24
+decisions 7
+0 mediate 16
+2 mediate 15
+3 fund 4
+4 fund 4
+8 stabilise 4
+12 crisis 0 protect
+23 stabilise 1
+state 511eb5ae552661d7
+checksum 90e68322adc47791

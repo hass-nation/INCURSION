@@ -9,9 +9,9 @@ mod deck;
 #[path = "client/effects.rs"]
 mod effects;
 use incursion::{
-    Campaign, CivilEvent, CrisisChoice, Difficulty, ExpeditionOutcome, Fate, Goal, IntelReport,
-    Intervention, Lesson, ResearchEvent, Scenario, Simulation, Stage, Stance, Technology,
-    TimelineEvent, AUTHORITY,
+    BalanceProfile, Campaign, CivilEvent, CrisisChoice, Difficulty, ExpeditionOutcome, Fate, Goal,
+    IntelReport, Intervention, Lesson, ResearchEvent, Scenario, Simulation, Stage, Stance,
+    Technology, TimelineEvent, AUTHORITY,
 };
 
 const SEED: u64 = 42;
@@ -34,12 +34,13 @@ struct Session {
 impl Session {
     fn new() -> Self {
         Self {
-            campaign: Campaign::with_scenario(
+            campaign: Campaign::with_profile(
                 SEED,
                 COUNT,
-                Difficulty::Standard,
-                true,
-                Scenario::Fracture,
+                Difficulty::Story,
+                false,
+                Scenario::Academy,
+                BalanceProfile::Alpha,
             )
             .expect("valid campaign settings"),
             replay: None,
@@ -297,12 +298,13 @@ fn input(
     let virtual_key = deck.virtual_key;
     let pressed = |key| keys.just_pressed(key) || virtual_key == Some(key);
     if pressed(KeyCode::KeyR) {
-        let campaign = Campaign::with_scenario(
+        let campaign = Campaign::with_profile(
             session.campaign.seed(),
             session.campaign.original_count(),
             session.campaign.difficulty(),
             session.campaign.warfare_enabled(),
             session.campaign.scenario(),
+            session.campaign.balance_profile(),
         )
         .expect("valid settings");
         let revision = session.revision.wrapping_add(1);
@@ -325,12 +327,13 @@ fn input(
         && session.campaign.simulation().tick() == 0
         && session.campaign.decisions().is_empty()
     {
-        session.campaign = Campaign::with_scenario(
+        session.campaign = Campaign::with_profile(
             session.campaign.seed(),
             session.campaign.original_count(),
             session.campaign.difficulty().next(),
             session.campaign.warfare_enabled(),
             session.campaign.scenario(),
+            session.campaign.balance_profile(),
         )
         .expect("valid settings");
         session.message = format!("Difficulty: {}", session.campaign.difficulty().name());
@@ -347,12 +350,13 @@ fn input(
             session.message = "Scenario requires its current warfare mode.".into();
             return;
         }
-        session.campaign = Campaign::with_scenario(
+        session.campaign = Campaign::with_profile(
             session.campaign.seed(),
             session.campaign.original_count(),
             session.campaign.difficulty(),
             enabled,
             session.campaign.scenario(),
+            session.campaign.balance_profile(),
         )
         .expect("valid settings");
         session.running = false;
@@ -370,12 +374,13 @@ fn input(
             Scenario::ColdWar => true,
             _ => session.campaign.warfare_enabled(),
         };
-        session.campaign = Campaign::with_scenario(
+        session.campaign = Campaign::with_profile(
             session.campaign.seed(),
             session.campaign.original_count(),
             session.campaign.difficulty(),
             warfare,
             scenario,
+            session.campaign.balance_profile(),
         )
         .expect("valid scenario");
         session.running = false;
@@ -477,7 +482,19 @@ fn input(
     if session.replay.is_some() {
         return;
     }
-    let action = if pressed(KeyCode::KeyL) || pressed(KeyCode::KeyK) {
+    let action = if pressed(KeyCode::KeyZ) {
+        if session.running || session.view != 4 {
+            session.message = "Pause and open Intelligence to apply advice.".into();
+            return;
+        }
+        match incursion::advisor::advise(session.sim()) {
+            Some(r) => Some(r.action),
+            None => {
+                session.message = "No beneficial eligible intervention predicted.".into();
+                None
+            }
+        }
+    } else if pressed(KeyCode::KeyL) || pressed(KeyCode::KeyK) {
         let choice = if pressed(KeyCode::KeyL) {
             CrisisChoice::Protect
         } else {
@@ -612,6 +629,12 @@ struct RedrawKey {
 fn redraw(
     session: Res<Session>,
     mut intel_cache: Local<Option<((u64, u64, usize), IntelReport)>>,
+    mut advice_cache: Local<
+        Option<(
+            (u64, u64, usize),
+            Option<incursion::advisor::Recommendation>,
+        )>,
+    >,
     mut last: Local<Option<RedrawKey>>,
     mut nodes: Query<(&Reality, &mut Sprite), Without<Connection>>,
     mut connections: Query<(&Connection, &mut Sprite), Without<Reality>>,
@@ -644,6 +667,13 @@ fn redraw(
     *last = Some(redraw_key);
     if session.view == 4 && intel_cache.as_ref().is_none_or(|(old, _)| *old != key) {
         *intel_cache = Some((key, IntelReport::forecast(session.sim(), 8)));
+    }
+    if session.view == 4
+        && !session.running
+        && session.replay.is_none()
+        && advice_cache.as_ref().is_none_or(|(old, _)| *old != key)
+    {
+        *advice_cache = Some((key, incursion::advisor::advise(session.sim())));
     }
     let ancestry = if session.view == 5 {
         session
@@ -950,11 +980,7 @@ fn redraw(
         if session.view == 4 {
             let r = &intel_cache.as_ref().unwrap().1;
             let mut risks = String::new();
-            for risk in r
-                .realities
-                .iter()
-                .take(if r.warfare.is_some() { 5 } else { 7 })
-            {
+            for risk in r.realities.iter().take(4) {
                 risks.push_str(&format!(
                     "#{:02} {} -> {} | P{}\n",
                     risk.id, risk.stability, risk.minimum_stability, risk.max_pressure
@@ -964,9 +990,21 @@ fn redraw(
                 }
             }
             if let Some(w) = &r.warfare {
-                risks.push_str(&format!("\nWAR FORECAST\nBattles {} | Captures {}\nAuthority territory {:+}\nFleet units lost {}\n",w.additional_battles,w.additional_captures,w.authority_territory_delta,w.formations_lost));
+                risks.push_str(&format!(
+                    "\nWar: {} battles / {} captures / territory {:+}\n",
+                    w.additional_battles, w.additional_captures, w.authority_territory_delta
+                ));
             }
-            **text = format!("INTELLIGENCE / {}\n\n{status} / TICK {}\nNo further interventions\nForecast through tick {}\nProjected losses: {}M\nProjected entropy: {:?}\n\nHighest priority realities\nStability -> minimum | pressure\n{}\n{}\n{}",session.campaign.difficulty().name(),r.tick,r.projected_tick,r.projected_loss,r.projected_entropy,risks,latest,session.message);
+            let advice = if session.replay.is_some() {
+                "Replay is read-only.".into()
+            } else if session.running {
+                "Pause to calculate command advice.".into()
+            } else if let Some(suggestion) = advice_cache.as_ref().and_then(|(_, r)| r.as_ref()) {
+                format!("{}\n{} / net energy {:+}\nLoss forecast: {}M -> {}M\nEntropy: {} -> {} / Critical: {} -> {}\nZ / Apply advice to commit",suggestion.label,suggestion.reason,-suggestion.energy_delta,suggestion.baseline.losses,suggestion.projected.losses,suggestion.baseline.entropy,suggestion.projected.entropy,suggestion.baseline.critical_links,suggestion.projected.critical_links)
+            } else {
+                "No eligible beneficial command predicted.\nAdvance or choose your own intervention.".into()
+            };
+            **text = format!("INTELLIGENCE / {}\n\n{status} / TICK {}\nForecast through tick {} (no action)\nProjected losses: {}M\nProjected entropy: {:?}\n\nRISKS / Stability -> minimum | pressure\n{}\nCOMMAND ADVICE (8 ticks)\n{}\n\n{}",session.campaign.difficulty().name(),r.tick,r.projected_tick,r.projected_loss,r.projected_entropy,risks,advice,session.message);
             continue;
         }
         if session.view == 5 {
@@ -1009,7 +1047,7 @@ fn redraw(
                 .map(|id| format!("Absorb {id}"))
                 .unwrap_or_else(|e| format!("{e:?}"));
             **text=format!("TIMELINE COMMAND\n\n{status} / TICK {} / {}\nEnergy: {} / 150\n{:?} / Entropy {} / 1000\n\nCAMPAIGN OBJECTIVES\nPopulation: {percent}% / {}% minimum\nCritical links: {} / {} max\nEntropy: {} / {} max\nOutcome: {:?}\n\nBranches: {} / 12\nMergers: {}\nCrises: {}\n\n{} / {}\nBorn: {} | Parent: {}\nScar: {} / 200\nPopulation: {}M\n\nBranch: {}\nMerge: {}\n\n{}\n{}",
-            session.sim().tick(),incursion::CAMPAIGN_TICKS,session.sim().energy(),t.epoch(),t.entropy(),session.campaign.difficulty().rules().survival_percent,t.critical_links(graph),session.campaign.difficulty().rules().critical_limit,t.entropy(),session.campaign.difficulty().rules().entropy_limit,t.status(),t.branches(),t.mergers(),t.crises(),u.name,fate,lineage.born,lineage.parent.map_or("Original".into(),|id|id.to_string()),lineage.scar,u.population_millions,branch,merge,latest,session.message);
+            session.sim().tick(),incursion::CAMPAIGN_TICKS,session.sim().energy(),t.epoch(),t.entropy(),session.sim().tuning().rules.survival_percent,t.critical_links(graph),session.sim().tuning().rules.critical_limit,t.entropy(),session.sim().tuning().rules.entropy_limit,t.status(),t.branches(),t.mergers(),t.crises(),u.name,fate,lineage.born,lineage.parent.map_or("Original".into(),|id|id.to_string()),lineage.scar,u.population_millions,branch,merge,latest,session.message);
             continue;
         }
         if session.view == 2 {
@@ -1281,5 +1319,64 @@ mod client_tests {
         assert!(app.world().resource::<Session>().replay.is_none());
         assert!(!app.world().resource::<deck::Deck>().menu);
         assert_eq!(store.load(Slot::Two, false).unwrap().simulation().tick(), 1);
+    }
+    #[test]
+    fn alpha_onboarding_advice_and_next_campaign_are_explicit() {
+        let mut app = test_app();
+        assert_eq!(
+            app.world().resource::<deck::Deck>().menu_profile,
+            BalanceProfile::Alpha
+        );
+        click(&mut app, 860., 541.); // launch default Academy
+        assert_eq!(
+            app.world().resource::<Session>().campaign.balance_profile(),
+            BalanceProfile::Alpha
+        );
+        click(&mut app, 475., 95.); // Intelligence tab
+        assert_eq!(app.world().resource::<Session>().view, 4);
+        assert_eq!(
+            app.world().resource::<Session>().campaign.decisions().len(),
+            0
+        );
+        for _ in 0..3 {
+            click(&mut app, 724., 708.);
+        } // apply advice
+        assert_eq!(
+            app.world()
+                .resource::<Session>()
+                .sim()
+                .story()
+                .unwrap()
+                .completed(),
+            3
+        );
+        for _ in 0..5 {
+            click(&mut app, 175., 667.);
+        }
+        assert_eq!(
+            app.world()
+                .resource::<Session>()
+                .sim()
+                .story()
+                .unwrap()
+                .completed(),
+            4
+        );
+        click(&mut app, 1208., 37.); // menu
+        click(&mut app, 395., 596.); // next campaign
+        assert_eq!(
+            app.world().resource::<deck::Deck>().menu_scenario,
+            Scenario::Fracture
+        );
+        assert_eq!(
+            app.world().resource::<Session>().campaign.scenario(),
+            Scenario::Academy
+        );
+        click(&mut app, 860., 541.);
+        assert_eq!(
+            app.world().resource::<Session>().campaign.scenario(),
+            Scenario::Fracture
+        );
+        assert_eq!(app.world().resource::<Session>().sim().tick(), 0);
     }
 }

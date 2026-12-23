@@ -1,6 +1,7 @@
 //! Append-only topology, population-preserving timeline operations, and campaign rules.
 use crate::{
-    Civilisations, Graph, Link, Relation, Research, Technology, Universe, UniverseId, MAX_UNIVERSES,
+    BalanceProfile, BalanceTuning, Civilisations, Graph, Link, Relation, Research, Technology,
+    Universe, UniverseId, MAX_UNIVERSES,
 };
 
 pub const BRANCH_COST: u32 = 45;
@@ -625,6 +626,7 @@ impl Timeline {
         civic: &mut Civilisations,
         research: &mut Research,
         tick: u64,
+        tuning: BalanceTuning,
     ) -> Vec<TimelineEvent> {
         let mut events = Vec::new();
         let critical = self.critical_links(graph).min(20) as u16;
@@ -634,10 +636,12 @@ impl Timeline {
             .filter(|r| matches!(r.fate, Fate::Collapsed { .. }))
             .count()
             .min(20) as u16;
-        self.entropy =
-            (self.entropy + self.rules().base_entropy + critical / 2 + prior_deaths / 4).min(1000);
+        self.entropy = (self.entropy
+            + tuning.rules.base_entropy
+            + tuning.scaled_entropy(critical / 2 + prior_deaths / 4))
+        .min(1000);
         self.update_epoch(&mut events);
-        if tick % self.rules().crisis_interval == 0 {
+        if tick % tuning.rules.crisis_interval == 0 {
             if let Some(index) = graph
                 .links()
                 .iter()
@@ -668,7 +672,7 @@ impl Timeline {
                 });
             }
         }
-        if tick % self.rules().branch_interval == 0 && tick > 0 {
+        if tick % tuning.rules.branch_interval == 0 && tick > 0 {
             let parent = graph
                 .universes()
                 .iter()
@@ -693,6 +697,18 @@ impl Timeline {
 
     /// Deaths are processed exactly once, independently of the bounded event journal.
     pub(crate) fn after_tick(&mut self, graph: &Graph, tick: u64) -> Vec<TimelineEvent> {
+        self.after_tick_tuned(
+            graph,
+            tick,
+            BalanceProfile::Classic.tuning(self.difficulty, self.initial_count),
+        )
+    }
+    pub(crate) fn after_tick_tuned(
+        &mut self,
+        graph: &Graph,
+        tick: u64,
+        tuning: BalanceTuning,
+    ) -> Vec<TimelineEvent> {
         let mut events = Vec::new();
         let deaths: Vec<_> = graph
             .universes()
@@ -703,7 +719,7 @@ impl Timeline {
         let mut scar_add = vec![0u32; self.records.len()];
         for id in deaths {
             self.records[id].fate = Fate::Collapsed { tick };
-            self.entropy = (self.entropy + 45).min(1000);
+            self.entropy = (self.entropy + tuning.scaled_entropy(45)).min(1000);
             for &idx in &graph.adjacent[id] {
                 let l = &graph.links()[idx];
                 let other = if l.a == id { l.b } else { l.a };
@@ -726,12 +742,12 @@ impl Timeline {
         }
         self.update_epoch(&mut events);
         let survivors = self.survivor_population(graph);
-        let result = if survivors * 100 < self.initial_population * self.rules().survival_percent {
+        let result = if survivors * 100 < self.initial_population * tuning.rules.survival_percent {
             CampaignStatus::Defeat(Defeat::Population)
-        } else if tick >= self.rules().ticks {
-            if self.entropy > self.rules().entropy_limit {
+        } else if tick >= tuning.rules.ticks {
+            if self.entropy > tuning.rules.entropy_limit {
                 CampaignStatus::Defeat(Defeat::Entropy)
-            } else if self.critical_links(graph) > self.rules().critical_limit {
+            } else if self.critical_links(graph) > tuning.rules.critical_limit {
                 CampaignStatus::Defeat(Defeat::CriticalIncursions)
             } else {
                 CampaignStatus::Victory

@@ -1,13 +1,15 @@
 use incursion::{
     audit::{self, Aggregate, AuditConfig, CampaignSummary, Policy},
     save_store::{SaveStore, Slot, SlotState},
-    Campaign, Difficulty, Scenario,
+    BalanceProfile, Campaign, Difficulty, Scenario,
 };
 use std::{fs::File, io::BufWriter, time::Instant};
 
 pub fn audit_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
-    if args.len() != 6 {
-        return Err("audit <first-seed> <seed-count> <worlds> <workers> <csv-file>".into());
+    if !matches!(args.len(), 6 | 7) {
+        return Err(
+            "audit <first-seed> <seed-count> <worlds> <workers> <csv-file> [classic|alpha]".into(),
+        );
     }
     let config = AuditConfig {
         first_seed: args[1].parse()?,
@@ -16,7 +18,13 @@ pub fn audit_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> 
         workers: args[4].parse()?,
     };
     let start = Instant::now();
-    let rows = audit::run(config)?;
+    let profile = match args.get(6).map(String::as_str) {
+        None | Some("classic") => BalanceProfile::Classic,
+        Some("alpha") => BalanceProfile::Alpha,
+        _ => return Err("expected classic or alpha".into()),
+    };
+    let rows = audit::run_profile(config, profile)?;
+    println!("Balance profile: {}", profile.name());
     // Do not truncate a prior report until all runs and replay checks succeed.
     let mut out = BufWriter::new(File::create(&args[5])?);
     audit::write_csv(&rows, &mut out)?;
@@ -75,8 +83,9 @@ fn print_state(s: SlotState) -> String {
         SlotState::Empty => "empty".into(),
         SlotState::Invalid(e) => format!("invalid: {e}"),
         SlotState::Valid(s) => format!(
-            "{} / {} / seed {} / tick {} / {:?} / {} decisions",
+            "{} / {} / {} / seed {} / tick {} / {:?} / {} decisions",
             s.scenario.name(),
+            s.profile.name(),
             s.difficulty.name(),
             s.seed,
             s.tick,
@@ -116,8 +125,9 @@ pub fn stats_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> 
     let c = Campaign::load(&args[1])?;
     let s = CampaignSummary::from_campaign(&c);
     println!(
-        "{} / {} / seed {} / tick {} / {:?}",
+        "{} / {} / {} / seed {} / tick {} / {:?}",
         c.scenario().name(),
+        c.balance_profile().name(),
         c.difficulty().name(),
         c.seed(),
         s.tick,
@@ -143,5 +153,25 @@ pub fn stats_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> 
             s.achievements().join(", ")
         }
     );
+    Ok(())
+}
+
+pub fn advise_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    if args.len() != 2 {
+        return Err("advise <save-file>".into());
+    }
+    let c = Campaign::load(&args[1])?;
+    if let Some(r) = incursion::advisor::advise(c.simulation()) {
+        println!(
+            "{} / {} / net energy spent {} / {} candidates",
+            r.label, r.reason, r.energy_delta, r.evaluated
+        );
+        println!(
+            "No action: {:?}\nWith action: {:?}",
+            r.baseline, r.projected
+        );
+    } else {
+        println!("No eligible beneficial command predicted.");
+    }
     Ok(())
 }

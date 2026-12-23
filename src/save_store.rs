@@ -1,6 +1,6 @@
 //! Named campaign slots with an explicitly recoverable previous generation.
 //! The journal format and simulation fingerprint are unchanged.
-use crate::{Campaign, CampaignStatus, Difficulty, SaveError, Scenario};
+use crate::{BalanceProfile, Campaign, CampaignStatus, Difficulty, SaveError, Scenario};
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
@@ -42,6 +42,7 @@ pub struct SlotSummary {
     pub tick: u64,
     pub scenario: Scenario,
     pub difficulty: Difficulty,
+    pub profile: BalanceProfile,
     pub status: CampaignStatus,
     pub decisions: usize,
 }
@@ -52,6 +53,7 @@ impl From<&Campaign> for SlotSummary {
             tick: c.simulation().tick(),
             scenario: c.scenario(),
             difficulty: c.difficulty(),
+            profile: c.balance_profile(),
             status: c.simulation().timeline().expect("campaign").status(),
             decisions: c.decisions().len(),
         }

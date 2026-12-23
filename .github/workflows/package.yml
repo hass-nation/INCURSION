@@ -79,4 +79,7 @@ jobs:
       - name: Publish checksummed packages
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --title "INCURSION $GITHUB_REF_NAME"
+        run: |
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --title "INCURSION $GITHUB_REF_NAME" "${flags[@]}"

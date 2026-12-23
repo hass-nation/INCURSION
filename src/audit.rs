@@ -1,8 +1,8 @@
 //! Reproducible paired campaign trials. Timing is measured by the CLI, never
 //! included in the result or used to make simulation decisions.
 use crate::{
-    Campaign, CampaignStatus, CrisisChoice, Difficulty, Goal, Intervention, Lesson, Scenario,
-    Simulation, Stage, ENERGY_CAP,
+    BalanceProfile, Campaign, CampaignStatus, CrisisChoice, Difficulty, Goal, Intervention, Lesson,
+    Scenario, Simulation, Stage, ENERGY_CAP,
 };
 use std::{
     cmp::Reverse,
@@ -189,7 +189,11 @@ fn invariant(c: &Campaign) -> Result<(), AuditError> {
     Ok(())
 }
 
-fn run_pair(config: AuditConfig, index: usize) -> Result<Vec<Trial>, AuditError> {
+fn run_pair(
+    config: AuditConfig,
+    index: usize,
+    profile: BalanceProfile,
+) -> Result<Vec<Trial>, AuditError> {
     let seed = config.first_seed + index as u64;
     // 15 evenly cycled strata; every seed is run under both policies.
     let scenario = Scenario::ALL[index % Scenario::ALL.len()];
@@ -201,8 +205,9 @@ fn run_pair(config: AuditConfig, index: usize) -> Result<Vec<Trial>, AuditError>
     };
     let mut rows = Vec::new();
     for policy in Policy::ALL {
-        let mut c = Campaign::with_scenario(seed, config.worlds, difficulty, warfare, scenario)
-            .map_err(|e| AuditError(e.to_string()))?;
+        let mut c =
+            Campaign::with_profile(seed, config.worlds, difficulty, warfare, scenario, profile)
+                .map_err(|e| AuditError(e.to_string()))?;
         invariant(&c)?;
         while !c.simulation().campaign_finished() {
             if policy == Policy::Triage {
@@ -240,6 +245,9 @@ fn run_pair(config: AuditConfig, index: usize) -> Result<Vec<Trial>, AuditError>
     Ok(rows)
 }
 pub fn run(config: AuditConfig) -> Result<Vec<Trial>, AuditError> {
+    run_profile(config, BalanceProfile::Classic)
+}
+pub fn run_profile(config: AuditConfig, profile: BalanceProfile) -> Result<Vec<Trial>, AuditError> {
     if !(1..=100_000).contains(&config.seeds)
         || !(8..=64).contains(&config.worlds)
         || !(1..=16).contains(&config.workers)
@@ -263,7 +271,7 @@ pub fn run(config: AuditConfig) -> Result<Vec<Trial>, AuditError> {
                 scope.spawn(move || {
                     let mut rows = Vec::new();
                     for i in start..(start + chunk).min(config.seeds) {
-                        rows.extend(run_pair(config, i)?);
+                        rows.extend(run_pair(config, i, profile)?);
                     }
                     Ok::<_, AuditError>(rows)
                 })

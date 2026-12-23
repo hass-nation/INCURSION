@@ -1,4 +1,4 @@
-# Desktop command deck (0.9)
+# Desktop command deck (1.0 alpha)
 
 The optional Bevy 0.15 client is a presentation of the same deterministic
 campaign that the CLI runs. It does not introduce new simulation rules,
@@ -58,6 +58,6 @@ transient animation history on campaign replacement or replay navigation.
 The interface uses a fixed 1280 × 800 logical canvas, mouse and keyboard, and
 procedurally generated 2D art. It has no mobile, accessibility-navigation,
 resizable-window, or 3D mode. Opening the menu pauses; optional automatic checkpoints run at tick intervals, not on menu entry.
-The engine's save ruleset remains version 7. Audio playback and actual GPU
+Classic save ruleset 7 remains supported; new Alpha campaigns use ruleset 8. The [alpha guide](alpha.md) explains onboarding and command advice. Audio playback and actual GPU
 rendering require suitable devices; the headless ECS tests exercise input
 and state changes without claiming a rendered or audible playtest.

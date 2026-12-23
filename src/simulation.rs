@@ -1,3 +1,4 @@
+use crate::{BalanceProfile, BalanceTuning, CrisisChoice, Scenario, Story, StoryError, StoryEvent};
 use crate::{
     CampaignStatus, CivilEvent, Civilisations, Difficulty, FactionId, Graph, Research,
     ResearchError, ResearchEvent, Stage, Stance, Technology, Timeline, TimelineError,
@@ -5,7 +6,6 @@ use crate::{
     DEPLOY_ENERGY, DIPLOMACY_ENERGY, EXPEDITION_COST, MAX_PRESSURE, MAX_STABILITY, MEDIATE_COST,
     MERGE_COST, PURGE_COST, RECRUIT_ENERGY, RESEARCH_GRANT_COST,
 };
-use crate::{CrisisChoice, Scenario, Story, StoryError, StoryEvent};
 use std::collections::VecDeque;
 
 pub const ENERGY_CAP: u32 = 150;
@@ -83,6 +83,7 @@ pub struct Simulation {
     timeline: Option<Timeline>,
     warfare: Option<Warfare>,
     story: Option<Story>,
+    balance: BalanceProfile,
 }
 
 impl Simulation {
@@ -104,6 +105,7 @@ impl Simulation {
             timeline: None,
             warfare: None,
             story: None,
+            balance: BalanceProfile::Classic,
         }
     }
     /// Enable the political/economic layer while retaining the same physics.
@@ -144,6 +146,7 @@ impl Simulation {
         difficulty: Difficulty,
         warfare: bool,
         scenario: Scenario,
+        profile: BalanceProfile,
     ) -> Self {
         scenario.prepare(&mut graph, seed);
         let mut sim = if warfare {
@@ -151,11 +154,21 @@ impl Simulation {
         } else {
             Self::with_difficulty(graph, seed, difficulty)
         };
+        sim.balance = profile;
         if scenario != Scenario::Sandbox {
             sim.story = Some(Story::new(scenario, seed));
             sim.update_story(None);
         }
         sim
+    }
+    pub fn balance_profile(&self) -> BalanceProfile {
+        self.balance
+    }
+    pub fn tuning(&self) -> BalanceTuning {
+        self.timeline.as_ref().map_or_else(
+            || BalanceProfile::Classic.tuning(Difficulty::Standard, self.graph.universes.len()),
+            |t| self.balance.tuning(t.difficulty(), t.initial_count()),
+        )
     }
     pub fn story(&self) -> Option<&Story> {
         self.story.as_ref()
@@ -480,14 +493,14 @@ impl Simulation {
             return;
         }
         self.tick = self.tick.saturating_add(1);
-        self.energy = (self.energy + self.timeline.as_ref().map_or(3, |t| t.rules().energy_regen))
-            .min(ENERGY_CAP);
+        let tuning = self.tuning();
+        self.energy = (self.energy + tuning.rules.energy_regen).min(ENERGY_CAP);
         if let (Some(t), Some(c), Some(r)) = (
             &mut self.timeline,
             &mut self.civilisations,
             &mut self.research,
         ) {
-            let events = t.before_tick(&mut self.graph, c, r, self.tick);
+            let events = t.before_tick(&mut self.graph, c, r, self.tick, tuning);
             for e in events {
                 self.log(Event::Timeline(e));
             }
@@ -550,6 +563,7 @@ impl Simulation {
             let fragility = i32::from(2000 - a.stability - b.stability) / 85;
             let change = (260 - distance) * i32::from(l.weight) / 5000 + fragility
                 - 12
+                - tuning.pressure_relief
                 - effects[l.a].pressure_damping
                 - effects[l.b].pressure_damping
                 + self
@@ -574,6 +588,7 @@ impl Simulation {
                 });
             }
             let harm = u32::from(new.damage()) * u32::from(l.weight).div_ceil(250);
+            let harm = (harm * tuning.damage_percent).div_ceil(100);
             damage[l.a] += harm * (100 - effects[l.a].damage_reduction_percent) / 100;
             damage[l.b] += harm * (100 - effects[l.b].damage_reduction_percent) / 100;
         }
@@ -585,7 +600,7 @@ impl Simulation {
                 continue;
             }
             if harm == 0 {
-                u.stability = (u.stability + 3).min(MAX_STABILITY);
+                u.stability = (u.stability + tuning.repair).min(MAX_STABILITY);
             } else {
                 u.stability = u
                     .stability
@@ -595,7 +610,7 @@ impl Simulation {
         self.resolve_cascades();
         self.close_inactive_treaties();
         if let Some(t) = &mut self.timeline {
-            let events = t.after_tick(&self.graph, self.tick);
+            let events = t.after_tick_tuned(&self.graph, self.tick, tuning);
             for e in events {
                 self.log(Event::Timeline(e));
             }
@@ -607,6 +622,7 @@ impl Simulation {
     /// Each frontier collapses simultaneously. Each severed edge shocks a still-live
     /// endpoint exactly once, and damage is accumulated before detecting the next wave.
     fn resolve_cascades(&mut self) {
+        let tuning = self.tuning();
         let n = self.graph.universes.len();
         let mut wave = 0;
         loop {
@@ -640,6 +656,7 @@ impl Simulation {
                             .as_ref()
                             .map_or(0, |r| r.effects(other).shock_reduction_percent);
                         let harm = (u32::from(harm) * (100 - reduction) / 100) as u16;
+                        let harm = (u32::from(harm) * tuning.shock_percent).div_ceil(100) as u16;
                         shock[other] += u32::from(harm);
                         events.push(Event::Shock {
                             from: id,
