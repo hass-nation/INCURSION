@@ -1,11 +1,15 @@
 //! Platform-independent deterministic simulation. No wall-clock or graphics dependencies.
+pub mod advisor;
 pub mod audit;
+mod balance;
+pub use balance::*;
 mod civilisation;
 mod generation;
 mod intelligence;
 mod model;
 mod persistence;
 pub mod presentation;
+pub mod progression;
 mod research;
 pub mod save_store;
 mod simulation;

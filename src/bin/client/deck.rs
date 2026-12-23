@@ -8,7 +8,7 @@ use bevy::{
 };
 use incursion::presentation::{pick_map, MapHit, MapNavigation, Point, Rect, MAP_RECT};
 use incursion::save_store::{SaveStore, Slot, SlotState};
-use incursion::{Campaign, Difficulty, MissionState, Scenario};
+use incursion::{BalanceProfile, Campaign, Difficulty, Goal, Lesson, MissionState, Scenario};
 
 pub const WIDTH: f32 = 1280.;
 pub const HEIGHT: f32 = 800.;
@@ -42,6 +42,8 @@ enum Action {
     Speed,
     Motion,
     Autosave,
+    Profile,
+    NextScenario,
     Scenario(Scenario),
     Difficulty(Difficulty),
     Warfare,
@@ -84,6 +86,7 @@ pub struct Deck {
     pub block_game: bool,
     pub virtual_key: Option<KeyCode>,
     pub menu_scenario: Scenario,
+    pub menu_profile: BalanceProfile,
     pub menu_difficulty: Difficulty,
     pub menu_warfare: bool,
     pub menu_seed: u64,
@@ -110,9 +113,10 @@ impl Default for Deck {
             started: false,
             block_game: true,
             virtual_key: None,
-            menu_scenario: Scenario::Fracture,
-            menu_difficulty: Difficulty::Standard,
-            menu_warfare: true,
+            menu_scenario: Scenario::Academy,
+            menu_profile: BalanceProfile::Alpha,
+            menu_difficulty: Difficulty::Story,
+            menu_warfare: false,
             menu_seed: 42,
             menu_count: 16,
             menu_error: String::new(),
@@ -136,8 +140,9 @@ impl Deck {
             SlotState::Empty => "Empty".into(),
             SlotState::Invalid(_) => "Invalid primary (try previous)".into(),
             SlotState::Valid(s) => format!(
-                "{} / {} / seed {} / tick {}",
+                "{} / {} / {} / seed {} / tick {}",
                 s.scenario.name(),
+                s.profile.name(),
                 s.difficulty.name(),
                 s.seed,
                 s.tick
@@ -199,6 +204,7 @@ impl Deck {
         self.refresh_slot();
         s.running = false;
         self.menu_scenario = s.campaign.scenario();
+        self.menu_profile = s.campaign.balance_profile();
         self.menu_difficulty = s.campaign.difficulty();
         self.menu_seed = s.campaign.seed();
         self.menu_count = s.campaign.original_count();
@@ -211,12 +217,13 @@ impl Deck {
         self.revision = self.revision.wrapping_add(1);
     }
     fn launch(&mut self, s: &mut Session) {
-        match Campaign::with_scenario(
+        match Campaign::with_profile(
             self.menu_seed,
             self.menu_count,
             self.menu_difficulty,
             self.menu_warfare,
             self.menu_scenario,
+            self.menu_profile,
         ) {
             Ok(c) => {
                 s.replace_campaign(c);
@@ -516,6 +523,7 @@ pub fn setup(mut c: Commands) {
             ("Stabilise • 28", Action::Key(KeyCode::KeyS)),
             ("Separate • 60", Action::Key(KeyCode::KeyD)),
             ("Purge • 35", Action::Key(KeyCode::KeyH)),
+            ("Apply advice (Z)", Action::Key(KeyCode::KeyZ)),
         ],
         &[
             ("Branch • 45", Action::Key(KeyCode::KeyB)),
@@ -705,6 +713,17 @@ pub fn setup(mut c: Commands) {
     );
     axis(
         &mut c,
+        Rect::new(52., 577., 456., 38.),
+        &[
+            ("Balance profile", Action::Profile),
+            ("Next campaign", Action::NextScenario),
+        ],
+        menu,
+        5.,
+    );
+    text(&mut c, Point::new(52., 633.), "Start with Academy. Finish its lessons to continue.\nIntelligence offers forecast-based command advice.", 13., MUTED, 52., menu, Anchor::TopLeft);
+    axis(
+        &mut c,
         Rect::new(562., 634., 640., 32.),
         &[("Slot", Action::Slot), ("Load previous", Action::Recover)],
         menu,
@@ -731,7 +750,7 @@ pub fn setup(mut c: Commands) {
     text(
         &mut c,
         Point::new(52., 750.),
-        "v0.9  /  Deterministic campaigns · Original universe simulation",
+        "v1.0 ALPHA  /  Deterministic campaigns · Original universe simulation",
         13.,
         MUTED,
         52.,
@@ -756,6 +775,9 @@ fn is_game_command(k: KeyCode) -> bool {
 fn enabled(a: Action, d: &Deck, s: &Session) -> bool {
     match a {
         Action::Resume => d.started,
+        Action::NextScenario => {
+            d.started && incursion::progression::next_scenario(&s.campaign).is_some()
+        }
         Action::Mute => cfg!(feature = "client-audio"),
         Action::Warfare => d.menu_scenario.valid_mode(!d.menu_warfare),
         Action::Count(n) => {
@@ -768,6 +790,9 @@ fn enabled(a: Action, d: &Deck, s: &Session) -> bool {
         Action::Key(k) if is_game_command(k) => {
             if s.replay.is_some() || s.sim().campaign_finished() {
                 return false;
+            }
+            if k == KeyCode::KeyZ {
+                return !s.running && s.view == 4;
             }
             if matches!(k, KeyCode::KeyL | KeyCode::KeyK) {
                 return s.sim().story().and_then(|st| st.pending_crisis()).is_some();
@@ -806,6 +831,18 @@ fn activate(a: Action, d: &mut Deck, s: &mut Session) {
         Action::Speed => d.speed = (d.speed + 1) % 3,
         Action::Motion => d.reduced_motion = !d.reduced_motion,
         Action::Autosave => d.autosave = !d.autosave,
+        Action::Profile => {
+            d.menu_profile = match d.menu_profile {
+                BalanceProfile::Alpha => BalanceProfile::Classic,
+                BalanceProfile::Classic => BalanceProfile::Alpha,
+            }
+        }
+        Action::NextScenario => {
+            if let Some(next) = incursion::progression::next_scenario(&s.campaign) {
+                d.choose_scenario(next);
+                d.menu_error = "Next campaign selected. Launch when ready.".into();
+            }
+        }
         Action::Scenario(scenario) => d.choose_scenario(scenario),
         Action::Difficulty(difficulty) => d.menu_difficulty = difficulty,
         Action::Warfare => d.menu_warfare = !d.menu_warfare,
@@ -976,6 +1013,7 @@ pub fn refresh(
     }
     for (label, mut t) in &mut captions {
         match label.0 {
+            Action::Profile => **t = format!("Rules: {}", d.menu_profile.name()),
             Action::Slot => **t = format!("Slot {}", d.slot.name()),
             Action::Speed => **t = format!("Speed {}", ["0.5×", "1×", "2×"][d.speed]),
             Action::Motion => {
@@ -1034,9 +1072,9 @@ pub fn refresh(
             ),
             Dynamic::Energy => format!("{:03} / 150", sim.energy()),
             Dynamic::Population => format!(
-                "{}%  ·  {} worlds",
+                "{}% / {}% goal",
                 timeline.survivor_population(sim.graph()) * 100 / timeline.initial_population(),
-                sim.living()
+                sim.tuning().rules.survival_percent
             ),
             Dynamic::Entropy => format!("{:03}  /  {:?}", timeline.entropy(), timeline.epoch()),
             Dynamic::Selection => format!("#{:02}  {}", u.id, u.name),
@@ -1056,9 +1094,23 @@ pub fn refresh(
                     } else if let Some(end) = story.ending() {
                         format!("CAMPAIGN CONCLUDED  ·  {end:?}")
                     } else if let Some(m) = story.active_mission() {
-                        format!("OBJECTIVE  ·  {}  /  due {}", m.goal, m.deadline)
+                        match m.goal {
+                            Goal::Lesson(Lesson::Stabilise(_)) => {
+                                "LESSON 1  ·  Focus, then Stabilise (I, S)".into()
+                            }
+                            Goal::Lesson(Lesson::Mediate(_)) => {
+                                "LESSON 2  ·  Focus, then Mediate (I, M)".into()
+                            }
+                            Goal::Lesson(Lesson::Fund(_)) => {
+                                "LESSON 3  ·  Focus, then Fund (I, G)".into()
+                            }
+                            Goal::Lesson(Lesson::Advance(_)) => {
+                                "LESSON 4  ·  Step or run until the objective is complete".into()
+                            }
+                            _ => format!("OBJECTIVE  ·  {}  /  due {}", m.goal, m.deadline),
+                        }
                     } else if story.scenario() == Scenario::Academy && story.completed() == 4 {
-                        "ACADEMY COMPLETE  ·  The network is yours to command.".into()
+                        "ACADEMY COMPLETE  ·  Menu → Next campaign → Launch".into()
                     } else if story
                         .missions()
                         .last()
@@ -1086,8 +1138,9 @@ pub fn refresh(
                     Scenario::Sandbox=>"The multiverse is yours to manage.\nNo narrative objectives or scripted crises.",
                 };
                 format!(
-                    "{}\n\n{}\n\nSeed {}    ·    {} universes    ·    Warfare {}",
+                    "{} / {} rules\n\n{}\n\nSeed {}    ·    {} universes    ·    Warfare {}",
                     d.menu_scenario.name().to_uppercase(),
+                    d.menu_profile.name(),
                     briefing,
                     d.menu_seed,
                     d.menu_count,

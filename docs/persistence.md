@@ -1,4 +1,4 @@
-# Campaign command and persistence (0.5–0.7)
+# Campaign command and persistence (0.5–1.0 alpha)
 
 ## Authoritative state and replay
 
@@ -17,7 +17,7 @@ even while inspecting a historical snapshot.
 
 ## Save format
 
-UTF-8, LF-terminated text, format version 1, ruleset 7. Fixed header and fields:
+UTF-8, LF-terminated text, format version 1, ruleset 7 (Classic) or 8 (Alpha). Fixed header and fields:
 seed, original universe count, difficulty name, warfare on/off, scenario name, final tick, number of decisions,
 then one `tick command arguments` row per decision. The final two rows are
 `state` and `checksum`, each a 16-digit hexadecimal FNV-1a value. The state
@@ -35,9 +35,9 @@ a uniquely named sibling temporary file before renaming it over the destination;
 the containing directory is not fsynced, so this is not a guarantee of recovery
 after power failure. Concurrent writers are last-successful-rename wins.
 Ruleset changes (including changes to Debug representation or command semantics)
-require a version bump. Ruleset 5 and 6 saves verify their original fingerprints and load as Sandbox; ruleset 5 has warfare disabled, ruleset 6 retains its saved warfare flag. Saving upgrades them to ruleset 7. Other unsupported rulesets are rejected. No arbitrary custom-graph import exists.
+require a version bump. Ruleset 5 and 6 saves verify their original fingerprints and load as Sandbox; ruleset 5 has warfare disabled, ruleset 6 retains its saved warfare flag. Saving upgrades them to ruleset 7. Ruleset 7 saves retain their exact historical fingerprint and remain on Classic; ruleset 8 fingerprints include the immutable Alpha profile. The header determines the rules used during reconstruction. Other unsupported rulesets are rejected. No arbitrary custom-graph import exists.
 
-## Difficulty
+## Classic difficulty
 
 All modes use the same generation and civilisation/research rules. These
 parameters affect actual simulation advancement and objective evaluation.
@@ -53,7 +53,7 @@ parameters affect actual simulation advancement and objective evaluation.
 | Autonomous branch interval (ticks) | 20 | 15 | 12 |
 
 Every campaign ends by tick 150. Standard retains the 0.4 rules. Difficulty
-is immutable after campaign creation; restart before choosing a different level.
+is immutable after campaign creation; restart before choosing a different level. The Alpha profile has separate budget, damage and network-scaling rules described in [alpha guide](alpha.md).
 
 ## Intelligence and genealogy
 

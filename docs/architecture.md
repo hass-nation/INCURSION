@@ -69,3 +69,14 @@ per-worker deterministic state; worker count cannot affect final CSV ordering.
 Campaign summary and accomplishments are derived data. Rendering caches are
 keyed by session revision, tick and relevant inputs, not wall-clock time.
 See [production guide](production.md) and [balance baseline](balance-v09.md).
+
+## Playable alpha boundary (ruleset 8)
+
+Balance is immutable campaign state inferred from the journal header. Ruleset 7
+uses exact Classic tuning and reproduces the historical fingerprint by omitting
+the newly appended profile field. Ruleset 8 includes it. The effective budget,
+damage and objective limits are computed from initial universe count, not
+current topology. Advisor candidate trials use cloned Simulation instances,
+validate commands normally, and do not touch the decision journal. Suggested
+scenario progression prepares a menu draft, not a new campaign.
+See [alpha guide](alpha.md) for formulas and reproduction.

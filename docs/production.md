@@ -1,4 +1,4 @@
-# Production candidate (0.9)
+# Production candidate (1.0 alpha)
 
 ## Download and launch
 
@@ -23,7 +23,7 @@ cargo build --release --locked --features client-audio --bins
 
 Use `--features client` rather than `client-audio` for a graphics-only build.
 A matching version tag (for example `v0.9.0`) triggers the same package workflow,
-then creates a GitHub Release with archives and checksums after both targets
+then creates a GitHub Release with archives and checksums (prerelease for prerelease tags) after both targets
 succeed. Ordinary branches only produce workflow artifacts; they do not make
 a public release.
 
@@ -61,7 +61,7 @@ incursion-cli slots recover 1 recovered.save
 incursion-cli stats recovered.save
 ```
 
-Save format and simulation ruleset 7 remain unchanged. The campaign summary
+Save format remains unchanged. Classic campaigns use ruleset 7; Alpha uses ruleset 8. The campaign summary
 includes population survival, entropy, mission progress, battles, decisions,
 and campaign-local accomplishments derived from current state (not a global
 achievement service).
