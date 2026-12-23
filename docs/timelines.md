@@ -8,7 +8,7 @@ The campaign ends at tick 150. Losing more than 35% of the initial population ca
 
 ## Dynamic topology
 
-Universe IDs and edge indices remain permanent. A newly created universe appends its metadata, adjacency list, civilisation, laboratory and origin reservation slot. New edges append to the graph and update both endpoint adjacency lists, diplomacy and survey records. Old links keep their IDs, including permanently retired links. Endpoints are always canonical (a < b), and pairs are unique. Initial graph links are sorted by endpoint pair; after dynamic additions iteration uses append order. A graph can represent inactive tombstones that no longer satisfy the fresh-world constructor's nonzero population requirement; no save/load reconstruction is implemented yet.
+Universe IDs and edge indices remain permanent. A newly created universe appends its metadata, adjacency list, civilisation, laboratory and origin reservation slot. New edges append to the graph and update both endpoint adjacency lists, diplomacy and survey records. Old links keep their IDs, including permanently retired links. Endpoints are always canonical (a < b), and pairs are unique. Initial graph links are sorted by endpoint pair; after dynamic additions iteration uses append order. A graph can represent inactive tombstones that no longer satisfy the fresh-world constructor's nonzero population requirement; 0.5 reconstructs these states from seed and decisions (see [persistence](persistence.md)).
 
 ### Branching
 
@@ -50,4 +50,4 @@ The map rebuilds its world/connection entities only when topology size changes (
 
 ## Limits
 
-This is a first campaign ruleset, not a final balanced campaign. No real-world physics is claimed. No save system or graphical asset overhaul has been added. New worlds have only an abstract population split, and mergers archive source institutions rather than simulating complex integration. Existing graph IDs are intentionally not compacted.
+This is a first campaign ruleset, not a final balanced campaign. No real-world physics is claimed. No graphical asset overhaul has been added in 0.4; persistence arrived in 0.5. New worlds have only an abstract population split, and mergers archive source institutions rather than simulating complex integration. Existing graph IDs are intentionally not compacted.

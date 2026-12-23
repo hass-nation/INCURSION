@@ -2,7 +2,7 @@
 
 ## Determinism boundary
 
-The renderer and real-time clock are outside the authoritative simulation. Starting from the same seed, universe count and ordered intervention sequence produces equal integer state after equal tick counts. The command UI may run multiple ticks after a slow frame; timing in a human play session is not a replay format. The bounded event log holds the most recent 256 events, not a complete journal.
+The renderer and real-time clock are outside the authoritative simulation. Starting from the same seed, universe count and ordered intervention sequence produces equal integer state after equal tick counts. The command UI may run multiple ticks after a slow frame; timing in a human play session is not a replay format. The bounded event log holds the most recent 256 events, not a complete journal. The Campaign wrapper records the accepted commands separately for deterministic persistence and replay; see [persistence](persistence.md).
 
 ## State
 
@@ -27,7 +27,7 @@ Interventions are validated before energy or state mutation. Stabilisation resto
 
 ## Verification plan
 
-Integration tests assert equal replay state, generation constraints, graph validation, pressure thresholds and dissipation, multi-wave collapse, intervention rollback, severed-link insulation, bounded telemetry and population conservation under multiple seeds. CI runs the headless tests and all eight CLI modes and separately type-checks the Bevy client. Graphical playtesting remains a manual verification requirement; CI does not assert appearance or GPU support.
+Integration tests assert equal replay state, generation constraints, graph validation, pressure thresholds and dissipation, multi-wave collapse, intervention rollback, severed-link insulation, bounded telemetry and population conservation under multiple seeds. CI runs the headless tests and all eight legacy CLI modes plus record/resume/replay/inspect and separately type-checks the Bevy client. Graphical playtesting remains a manual verification requirement; CI does not assert appearance or GPU support.
 
 ## Technical references
 

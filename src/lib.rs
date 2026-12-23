@@ -1,14 +1,18 @@
 //! Platform-independent deterministic simulation. No wall-clock or graphics dependencies.
 mod civilisation;
 mod generation;
+mod intelligence;
 mod model;
+mod persistence;
 mod research;
 mod simulation;
 mod timeline;
 
 pub use civilisation::*;
 pub use generation::generate;
+pub use intelligence::*;
 pub use model::*;
+pub use persistence::*;
 pub use research::*;
 pub use simulation::*;
 pub use timeline::*;

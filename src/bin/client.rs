@@ -1,8 +1,8 @@
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
 use incursion::{
-    generate, CivilEvent, ExpeditionOutcome, Fate, Intervention, ResearchEvent, Simulation, Stage,
-    Technology, TimelineEvent,
+    Campaign, CivilEvent, Difficulty, ExpeditionOutcome, Fate, IntelReport, Intervention,
+    ResearchEvent, Simulation, Stage, Technology, TimelineEvent,
 };
 
 const SEED: u64 = 42;
@@ -10,7 +10,9 @@ const COUNT: usize = 16;
 
 #[derive(Resource)]
 struct Session {
-    sim: Simulation,
+    campaign: Campaign,
+    replay: Option<Simulation>,
+    revision: u64,
     selected: usize,
     edge_cursor: usize,
     running: bool,
@@ -23,10 +25,10 @@ struct Session {
 impl Session {
     fn new() -> Self {
         Self {
-            sim: Simulation::with_timelines(
-                generate(SEED, COUNT).expect("valid campaign settings"),
-                SEED,
-            ),
+            campaign: Campaign::new(SEED, COUNT, Difficulty::Standard)
+                .expect("valid campaign settings"),
+            replay: None,
+            revision: 0,
             selected: 0,
             edge_cursor: 0,
             running: false,
@@ -36,8 +38,13 @@ impl Session {
             tech_cursor: 0,
         }
     }
+    fn sim(&self) -> &Simulation {
+        self.replay
+            .as_ref()
+            .unwrap_or_else(|| self.campaign.simulation())
+    }
     fn target_link(&self) -> usize {
-        let links = self.sim.graph().incident_links(self.selected).unwrap();
+        let links = self.sim().graph().incident_links(self.selected).unwrap();
         links[self.edge_cursor % links.len()]
     }
 }
@@ -53,6 +60,7 @@ struct Hud;
 struct MapShape {
     nodes: usize,
     links: usize,
+    revision: u64,
 }
 
 fn main() {
@@ -86,10 +94,10 @@ fn sync_map(
     mut shape: ResMut<MapShape>,
     entities: Query<Entity, Or<(With<Reality>, With<Connection>, With<RealityLabel>)>>,
 ) {
-    let graph = session.sim.graph();
+    let graph = session.sim().graph();
     let nodes = graph.universes().len();
     let links = graph.links().len();
-    if shape.nodes == nodes && shape.links == links {
+    if shape.nodes == nodes && shape.links == links && shape.revision == session.revision {
         return;
     }
     for entity in &entities {
@@ -97,6 +105,7 @@ fn sync_map(
     }
     shape.nodes = nodes;
     shape.links = links;
+    shape.revision = session.revision;
     for (idx, edge) in graph.links().iter().enumerate() {
         let a = location(&graph.universes()[edge.a]);
         let b = location(&graph.universes()[edge.b]);
@@ -158,8 +167,8 @@ fn setup(mut commands: Commands) {
         Transform::from_xyz(435.0, 15.0, 3.0),
     ));
     commands.spawn((
-        Text2d::new("Space  Play/Pause   N  Tick   Left/Right  Reality   Tab  Link   F  View\nS  Stabilise (28)   D  Separate (60)   A  Aid (20)   M  Mediate (15)\nQ/E  Tech   P  Prioritise   U  Auto   G  Grant (24)   X  Survey (30)\nB  Branch (45)   J  Merge (50)   H  Purge (35)   R  Restart"),
-        TextFont { font_size: 15.0, ..default() },
+        Text2d::new("Space  Play/Pause   N  Tick   Left/Right  Reality   Tab  Link   F  View\nS  Stabilise (28)   D  Separate (60)   A  Aid (20)   M  Mediate (15)\nQ/E  Tech   P  Prioritise   U  Auto   G  Grant (24)   X  Survey (30)\nB  Branch (45)   J  Merge (50)   H  Purge (35)   R  Restart\nF5 Save   F9 Load   [ / ] Replay   Esc Live   Y Difficulty (new game)"),
+        TextFont { font_size: 13.0, ..default() },
         TextColor(Color::srgb(0.69, 0.83, 0.9)),
         Transform::from_xyz(-205.0, -344.0, 3.0),
     ));
@@ -167,13 +176,83 @@ fn setup(mut commands: Commands) {
 
 fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
     if keys.just_pressed(KeyCode::KeyR) {
+        let campaign = Campaign::new(
+            session.campaign.seed(),
+            session.campaign.original_count(),
+            session.campaign.difficulty(),
+        )
+        .expect("valid settings");
+        let revision = session.revision.wrapping_add(1);
         *session = Session::new();
+        session.campaign = campaign;
+        session.revision = revision;
         return;
     }
-    if keys.just_pressed(KeyCode::Space) {
-        session.running = !session.running && !session.sim.campaign_finished();
+    if keys.just_pressed(KeyCode::F5) {
+        session.message = match session.campaign.save("incursion.quicksave") {
+            Ok(()) => "Live campaign saved.".into(),
+            Err(e) => format!("Save: {e}"),
+        };
     }
-    let count = session.sim.graph().universes().len();
+    if keys.just_pressed(KeyCode::F9) {
+        match Campaign::load("incursion.quicksave") {
+            Ok(c) => {
+                session.campaign = c;
+                session.replay = None;
+                session.running = false;
+                session.selected = 0;
+                session.edge_cursor = 0;
+                session.revision = session.revision.wrapping_add(1);
+                session.message = "Campaign restored.".into();
+            }
+            Err(e) => session.message = format!("Load: {e}"),
+        }
+        return;
+    }
+    if keys.just_pressed(KeyCode::KeyY)
+        && session.replay.is_none()
+        && session.campaign.simulation().tick() == 0
+        && session.campaign.decisions().is_empty()
+    {
+        session.campaign = Campaign::new(
+            session.campaign.seed(),
+            session.campaign.original_count(),
+            session.campaign.difficulty().next(),
+        )
+        .expect("valid settings");
+        session.message = format!("Difficulty: {}", session.campaign.difficulty().name());
+        session.running = false;
+        session.revision = session.revision.wrapping_add(1);
+    }
+    if keys.just_pressed(KeyCode::Escape) && session.replay.take().is_some() {
+        session.revision = session.revision.wrapping_add(1);
+        session.selected = 0;
+        session.edge_cursor = 0;
+        session.message = "Returned to live campaign.".into();
+    }
+    if keys.just_pressed(KeyCode::BracketLeft) || keys.just_pressed(KeyCode::BracketRight) {
+        let tick = session.sim().tick();
+        let target = if keys.just_pressed(KeyCode::BracketLeft) {
+            tick.saturating_sub(5)
+        } else {
+            (tick + 5).min(session.campaign.simulation().tick())
+        };
+        match session.campaign.snapshot_at(target) {
+            Ok(snapshot) => {
+                session.running = false;
+                session.replay = Some(snapshot);
+                session.revision = session.revision.wrapping_add(1);
+                session.selected = 0;
+                session.edge_cursor = 0;
+                session.message = format!("Replay tick {target}. Esc for live.");
+            }
+            Err(e) => session.message = format!("Replay: {e}"),
+        }
+    }
+    if keys.just_pressed(KeyCode::Space) && session.replay.is_none() {
+        session.running = !session.running && !session.sim().campaign_finished();
+    }
+    let count = session.sim().graph().universes().len();
     if keys.just_pressed(KeyCode::ArrowRight) {
         session.selected = (session.selected + 1) % count;
         session.edge_cursor = 0;
@@ -184,7 +263,7 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
     }
     if keys.just_pressed(KeyCode::Tab) {
         let len = session
-            .sim
+            .sim()
             .graph()
             .incident_links(session.selected)
             .unwrap()
@@ -192,7 +271,7 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
         session.edge_cursor = (session.edge_cursor + 1) % len;
     }
     if keys.just_pressed(KeyCode::KeyF) {
-        session.view = (session.view + 1) % 4;
+        session.view = (session.view + 1) % 6;
     }
     if keys.just_pressed(KeyCode::KeyQ) {
         session.tech_cursor =
@@ -200,6 +279,9 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
     }
     if keys.just_pressed(KeyCode::KeyE) {
         session.tech_cursor = (session.tech_cursor + 1) % Technology::ALL.len();
+    }
+    if session.replay.is_some() {
+        return;
     }
     let action = if keys.just_pressed(KeyCode::KeyB) {
         Some(Intervention::Branch(session.selected))
@@ -233,13 +315,13 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
         None
     };
     if let Some(action) = action {
-        session.message = match session.sim.intervene(action) {
+        session.message = match session.campaign.intervene(action) {
             Ok(()) => "Intervention successful.".into(),
             Err(error) => format!("Rejected: {error:?}"),
         };
     }
     if keys.just_pressed(KeyCode::KeyN) && !session.running {
-        session.sim.step();
+        session.campaign.step();
     }
 }
 
@@ -250,27 +332,46 @@ fn advance(time: Res<Time>, mut session: ResMut<Session>) {
     session.timer.tick(time.delta());
     let elapsed = session.timer.times_finished_this_tick();
     for _ in 0..elapsed {
-        session.sim.step();
+        session.campaign.step();
     }
-    if session.sim.living() == 0 || session.sim.campaign_finished() {
+    if session.sim().living() == 0 || session.sim().campaign_finished() {
         session.running = false;
         session.message = "Campaign concluded. Press R to restart.".into();
     }
 }
 fn redraw(
     session: Res<Session>,
+    mut intel_cache: Local<Option<((u64, u64, usize), IntelReport)>>,
     mut nodes: Query<(&Reality, &mut Sprite), Without<Connection>>,
     mut connections: Query<(&Connection, &mut Sprite), Without<Reality>>,
     mut labels: Query<(&RealityLabel, &mut TextColor)>,
     mut hud: Query<&mut Text2d, (With<Hud>, Without<RealityLabel>)>,
 ) {
-    let graph = session.sim.graph();
+    let graph = session.sim().graph();
     let edge_idx = session.target_link();
+    let key = (
+        session.revision,
+        session.sim().tick(),
+        session.campaign.decisions().len(),
+    );
+    if session.view == 4 && intel_cache.as_ref().is_none_or(|(old, _)| *old != key) {
+        *intel_cache = Some((key, IntelReport::forecast(session.sim(), 8)));
+    }
+    let ancestry = if session.view == 5 {
+        session
+            .sim()
+            .timeline()
+            .unwrap()
+            .ancestry(session.selected)
+            .unwrap()
+    } else {
+        Vec::new()
+    };
     for (node, mut sprite) in &mut nodes {
         let u = &graph.universes()[node.0];
         let ratio = f32::from(u.stability) / 1000.0;
         let merged = session
-            .sim
+            .sim()
             .timeline()
             .is_some_and(|t| matches!(t.records()[u.id].fate, Fate::Merged { .. }));
         sprite.color = if merged {
@@ -280,6 +381,20 @@ fn redraw(
         } else {
             Color::srgb(1.0 - ratio * 0.7, 0.23 + ratio * 0.6, 0.3 + ratio * 0.6)
         };
+        if session.view == 4
+            && intel_cache
+                .as_ref()
+                .unwrap()
+                .1
+                .realities
+                .iter()
+                .any(|r| r.id == node.0 && r.collapse_tick.is_some())
+        {
+            sprite.color = Color::srgb(1.0, 0.12, 0.26);
+        }
+        if session.view == 5 && ancestry.contains(&node.0) {
+            sprite.color = Color::srgb(0.65, 0.45, 1.0);
+        }
         sprite.custom_size = Some(Vec2::splat(if node.0 == session.selected {
             32.0
         } else {
@@ -317,7 +432,9 @@ fn redraw(
     }
     let u = &graph.universes()[session.selected];
     let l = &graph.links()[edge_idx];
-    let status = if session.sim.campaign_finished() {
+    let status = if session.replay.is_some() {
+        "REPLAY"
+    } else if session.sim().campaign_finished() {
         "CONCLUDED"
     } else if session.running {
         "RUNNING"
@@ -325,7 +442,7 @@ fn redraw(
         "PAUSED"
     };
     let latest = session
-        .sim
+        .sim()
         .events()
         .back()
         .map(|e| match e {
@@ -400,8 +517,38 @@ fn redraw(
         })
         .unwrap_or_else(|| "No events recorded".into());
     for mut text in &mut hud {
+        if session.view == 4 {
+            let r = &intel_cache.as_ref().unwrap().1;
+            let mut risks = String::new();
+            for risk in r.realities.iter().take(7) {
+                risks.push_str(&format!(
+                    "#{:02} {} -> {} | P{}\n",
+                    risk.id, risk.stability, risk.minimum_stability, risk.max_pressure
+                ));
+                if let Some(tick) = risk.collapse_tick {
+                    risks.push_str(&format!("    Collapse at tick {tick}\n"));
+                }
+            }
+            **text = format!("INTELLIGENCE / {}\n\n{status} / TICK {}\nNo further interventions\nForecast through tick {}\nProjected losses: {}M\nProjected entropy: {:?}\n\nHighest priority realities\nStability -> minimum | pressure\n{}\n{}\n{}",session.campaign.difficulty().name(),r.tick,r.projected_tick,r.projected_loss,r.projected_entropy,risks,latest,session.message);
+            continue;
+        }
+        if session.view == 5 {
+            let t = session.sim().timeline().unwrap();
+            let chain = |ids: Vec<usize>| {
+                ids.iter()
+                    .map(|id| format!("#{id:02}"))
+                    .collect::<Vec<_>>()
+                    .chunks(5)
+                    .map(|chunk| chunk.join(" > "))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            let lineage = &t.records()[u.id];
+            **text = format!("REALITY GENEALOGY\n\n{status} / TICK {}\n{} / #{}\nBorn tick {}\nFate: {:?}\n\nOrigin ancestry\n{}\n\nDirect branches\n{}\n\nMerge successors\n{}\n\n{}\n{}",session.sim().tick(),u.name,u.id,lineage.born,lineage.fate,chain(t.ancestry(u.id).unwrap()),chain(t.children(u.id).unwrap()),chain(t.successor_chain(u.id).unwrap()),latest,session.message);
+            continue;
+        }
         if session.view == 3 {
-            let t = session.sim.timeline().expect("campaign");
+            let t = session.sim().timeline().expect("campaign");
             let lineage = &t.records()[u.id];
             let fate = match lineage.fate {
                 Fate::Active => "Active".into(),
@@ -411,25 +558,25 @@ fn redraw(
             let survivors = t.survivor_population(graph);
             let percent = survivors * 100 / t.initial_population();
             let branch = t
-                .branch_eligibility(graph, u.id, session.sim.tick())
+                .branch_eligibility(graph, u.id, session.sim().tick())
                 .map(|_| "Available".to_string())
                 .unwrap_or_else(|e| format!("{e:?}"));
             let merge = t
                 .merge_eligibility(
                     graph,
-                    session.sim.civilisations().unwrap(),
-                    session.sim.research().unwrap(),
+                    session.sim().civilisations().unwrap(),
+                    session.sim().research().unwrap(),
                     u.id,
                     edge_idx,
                 )
                 .map(|id| format!("Absorb {id}"))
                 .unwrap_or_else(|e| format!("{e:?}"));
-            **text=format!("TIMELINE COMMAND\n\n{status} / TICK {} / {}\nEnergy: {} / 150\n{:?} / Entropy {} / 1000\n\nCAMPAIGN OBJECTIVES\nPopulation: {percent}% / 65% minimum\nCritical links: {} / 3 max\nEntropy: {} / 700 max\nOutcome: {:?}\n\nBranches: {} / 12\nMergers: {}\nCrises: {}\n\n{} / {}\nBorn: {} | Parent: {}\nScar: {} / 200\nPopulation: {}M\n\nBranch: {}\nMerge: {}\n\n{}\n{}",
-            session.sim.tick(),incursion::CAMPAIGN_TICKS,session.sim.energy(),t.epoch(),t.entropy(),t.critical_links(graph),t.entropy(),t.status(),t.branches(),t.mergers(),t.crises(),u.name,fate,lineage.born,lineage.parent.map_or("Original".into(),|id|id.to_string()),lineage.scar,u.population_millions,branch,merge,latest,session.message);
+            **text=format!("TIMELINE COMMAND\n\n{status} / TICK {} / {}\nEnergy: {} / 150\n{:?} / Entropy {} / 1000\n\nCAMPAIGN OBJECTIVES\nPopulation: {percent}% / {}% minimum\nCritical links: {} / {} max\nEntropy: {} / {} max\nOutcome: {:?}\n\nBranches: {} / 12\nMergers: {}\nCrises: {}\n\n{} / {}\nBorn: {} | Parent: {}\nScar: {} / 200\nPopulation: {}M\n\nBranch: {}\nMerge: {}\n\n{}\n{}",
+            session.sim().tick(),incursion::CAMPAIGN_TICKS,session.sim().energy(),t.epoch(),t.entropy(),session.campaign.difficulty().rules().survival_percent,t.critical_links(graph),session.campaign.difficulty().rules().critical_limit,t.entropy(),session.campaign.difficulty().rules().entropy_limit,t.status(),t.branches(),t.mergers(),t.crises(),u.name,fate,lineage.born,lineage.parent.map_or("Original".into(),|id|id.to_string()),lineage.scar,u.population_millions,branch,merge,latest,session.message);
             continue;
         }
         if session.view == 2 {
-            let r = session.sim.research().expect("research mode");
+            let r = session.sim().research().expect("research mode");
             let lab = &r.labs()[session.selected];
             let tech = Technology::ALL[session.tech_cursor];
             let mut tree = String::new();
@@ -453,7 +600,7 @@ fn redraw(
             let mission = if let Some(m) = &survey.active {
                 format!(
                     "In flight: {} ticks / from {}",
-                    m.arrives.saturating_sub(session.sim.tick()),
+                    m.arrives.saturating_sub(session.sim().tick()),
                     m.origin
                 )
             } else if survey.discovered_relic {
@@ -466,7 +613,7 @@ fn redraw(
                 format!(
                     "Attempts: {} / cooldown {}",
                     survey.attempts,
-                    survey.cooldown_until.saturating_sub(session.sim.tick())
+                    survey.cooldown_until.saturating_sub(session.sim().tick())
                 )
             };
             let eligibility = lab
@@ -474,18 +621,18 @@ fn redraw(
                 .map(|_| "Available".to_string())
                 .unwrap_or_else(|e| format!("{e:?}"));
             **text=format!("RESEARCH COMMAND\n\n{status} / TICK {:04}\nEnergy: {} / 150\n{} / {} technologies\nInsight: {} | Relics: {}\nCurrent: {}\n\n{}\nSelected: {}\n{}\n\nLINK {} <-> {}\n{}\nCompleted surveys: {}\nFailed / cancelled: {} / {}\n\n{}\n{}",
-                session.sim.tick(),session.sim.energy(),u.name,lab.completed(),lab.insight,lab.relics,
+                session.sim().tick(),session.sim().energy(),u.name,lab.completed(),lab.insight,lab.relics,
                 lab.current.map_or("Auto / idle",Technology::name),tree,tech.name(),eligibility,l.a,l.b,mission,
                 r.successful_expeditions(),r.failed_expeditions(),r.cancelled_expeditions(),latest,session.message);
             continue;
         }
         if session.view == 1 {
-            let c = session.sim.civilisations().expect("civic mode");
+            let c = session.sim().civilisations().expect("civic mode");
             let society = &c.societies()[session.selected];
             let diplomacy = &c.diplomacy()[edge_idx];
             **text = format!(
                 "CIVILISATION TELEMETRY\n\n{status} / TICK {:04}\nEnergy: {} / 150\nAll migrations: {} million\nTotal supplies traded: {}\n\n{} / {:?}\nSupplies: {} / 5000\nCredits: {} / 5000\nCohesion: {} / 1000\nPopulation: {} / {}M\nEvacuated: {}M\nReceived: {}M\nLocal repairs: {}\nShortages: {}\n\nLINK {} <-> {}\n{:?} | Trust: {}\nSupplies traded: {}\nMigrated: {}M\nJoint repairs: {}\n\nLATEST EVENT\n{}\n{}",
-                session.sim.tick(), session.sim.energy(), c.total_migrated(), c.total_traded(),
+                session.sim().tick(), session.sim().energy(), c.total_migrated(), c.total_traded(),
                 u.name, society.doctrine, society.supplies, society.credits, society.cohesion,
                 u.population_millions, society.capacity_millions, society.evacuated_millions,
                 society.received_millions, society.repairs, society.shortages,
@@ -496,11 +643,11 @@ fn redraw(
         }
         **text = format!(
             "COMMAND TELEMETRY\n\n{} / TICK {:04}\nEnergy: {} / 150\nRealities: {} / {}\nIncursions: {}\nLost: {} million\n\nSELECTED REALITY\n{}\nStability: {} / 1000\nPhase: {}  Drift: {:+}\nPopulation: {} million\n{}\n\nSELECTED CONNECTION\n{} <-> {}\nCoupling: {} / 1000\nPressure: {} / 1000\n{}\n\nLATEST EVENT\n{}\n\n{}",
-            status, session.sim.tick(), session.sim.energy(), session.sim.living(), graph.universes().len(),
-            session.sim.active_incursions(), session.sim.lost_millions(), u.name, u.stability,
-            u.phase, u.drift, u.population_millions, if session.sim.timeline().is_some_and(|t| matches!(t.records()[u.id].fate,Fate::Merged{..})){"MERGED"}else if u.collapsed {"COLLAPSED"}else{"LIVE"},
+            status, session.sim().tick(), session.sim().energy(), session.sim().living(), graph.universes().len(),
+            session.sim().active_incursions(), session.sim().lost_millions(), u.name, u.stability,
+            u.phase, u.drift, u.population_millions, if session.sim().timeline().is_some_and(|t| matches!(t.records()[u.id].fate,Fate::Merged{..})){"MERGED"}else if u.collapsed {"COLLAPSED"}else{"LIVE"},
             l.a, l.b, l.weight, l.pressure, if l.separated { "SEPARATED".into() } else { format!("{:?}", l.stage()) },
-            latest, if session.message.len() > 43 { "Campaign ready. Select a reality." } else { &session.message }
+            latest, &session.message
         );
     }
 }

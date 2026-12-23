@@ -13,6 +13,89 @@ pub const MAX_CRITICAL_LINKS: usize = 3;
 pub const MAX_NEW_REALITIES: usize = 12;
 pub const SCAR_CAP: u16 = 200;
 
+/// Difficulty affects only campaign-layer rules. Standard preserves v0.4 exactly.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Difficulty {
+    Story,
+    #[default]
+    Standard,
+    Expert,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CampaignRules {
+    pub ticks: u64,
+    pub survival_percent: u64,
+    pub entropy_limit: u16,
+    pub critical_limit: usize,
+    pub energy_regen: u32,
+    pub base_entropy: u16,
+    pub crisis_interval: u64,
+    pub branch_interval: u64,
+}
+impl Difficulty {
+    pub const ALL: [Self; 3] = [Self::Story, Self::Standard, Self::Expert];
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Story => "story",
+            Self::Standard => "standard",
+            Self::Expert => "expert",
+        }
+    }
+    pub const fn rules(self) -> CampaignRules {
+        match self {
+            Self::Story => CampaignRules {
+                ticks: CAMPAIGN_TICKS,
+                survival_percent: 50,
+                entropy_limit: 850,
+                critical_limit: 5,
+                energy_regen: 5,
+                base_entropy: 1,
+                crisis_interval: 30,
+                branch_interval: 20,
+            },
+            Self::Standard => CampaignRules {
+                ticks: CAMPAIGN_TICKS,
+                survival_percent: SURVIVAL_PERCENT,
+                entropy_limit: ENTROPY_LIMIT,
+                critical_limit: MAX_CRITICAL_LINKS,
+                energy_regen: 3,
+                base_entropy: 2,
+                crisis_interval: 20,
+                branch_interval: 15,
+            },
+            Self::Expert => CampaignRules {
+                ticks: CAMPAIGN_TICKS,
+                survival_percent: 75,
+                entropy_limit: 600,
+                critical_limit: 2,
+                energy_regen: 2,
+                base_entropy: 3,
+                crisis_interval: 15,
+                branch_interval: 12,
+            },
+        }
+    }
+    pub fn next(self) -> Self {
+        match self {
+            Self::Story => Self::Standard,
+            Self::Standard => Self::Expert,
+            Self::Expert => Self::Story,
+        }
+    }
+}
+impl std::str::FromStr for Difficulty {
+    type Err = &'static str;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "story" => Ok(Self::Story),
+            "standard" => Ok(Self::Standard),
+            "expert" => Ok(Self::Expert),
+            _ => Err("expected story, standard or expert"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fate {
     Active,
@@ -106,6 +189,7 @@ pub struct Timeline {
     seed: u64,
     initial_population: u64,
     initial_count: usize,
+    difficulty: Difficulty,
     entropy: u16,
     epoch: Epoch,
     status: CampaignStatus,
@@ -142,7 +226,11 @@ fn active_link(graph: &Graph, l: &Link) -> bool {
     !l.separated && !graph.universes()[l.a].collapsed && !graph.universes()[l.b].collapsed
 }
 impl Timeline {
+    #[cfg(test)]
     pub(crate) fn new(graph: &Graph, seed: u64) -> Self {
+        Self::with_difficulty(graph, seed, Difficulty::Standard)
+    }
+    pub(crate) fn with_difficulty(graph: &Graph, seed: u64, difficulty: Difficulty) -> Self {
         Self {
             records: graph
                 .universes()
@@ -166,6 +254,7 @@ impl Timeline {
                 .map(|u| u64::from(u.population_millions))
                 .sum(),
             initial_count: graph.universes().len(),
+            difficulty,
             entropy: 0,
             epoch: Epoch::Calm,
             status: CampaignStatus::Ongoing,
@@ -173,6 +262,46 @@ impl Timeline {
             mergers: 0,
             crises: 0,
         }
+    }
+    pub fn difficulty(&self) -> Difficulty {
+        self.difficulty
+    }
+    pub fn rules(&self) -> CampaignRules {
+        self.difficulty.rules()
+    }
+    /// Ordered oldest-to-newest ancestry (including the selected reality).
+    pub fn ancestry(&self, id: UniverseId) -> Option<Vec<UniverseId>> {
+        self.records.get(id)?;
+        let mut chain = vec![id];
+        let mut current = id;
+        while let Some(parent) = self.records[current].parent {
+            chain.push(parent);
+            current = parent;
+        }
+        chain.reverse();
+        Some(chain)
+    }
+    pub fn children(&self, id: UniverseId) -> Option<Vec<UniverseId>> {
+        self.records.get(id)?;
+        Some(
+            self.records
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| l.parent == Some(id))
+                .map(|(i, _)| i)
+                .collect(),
+        )
+    }
+    /// Follows merge successors chronologically. IDs can decrease, unlike ancestry.
+    pub fn successor_chain(&self, id: UniverseId) -> Option<Vec<UniverseId>> {
+        self.records.get(id)?;
+        let mut chain = vec![id];
+        let mut current = id;
+        while let Fate::Merged { into, .. } = self.records[current].fate {
+            chain.push(into);
+            current = into;
+        }
+        Some(chain)
     }
     pub fn records(&self) -> &[Lineage] {
         &self.records
@@ -505,9 +634,10 @@ impl Timeline {
             .filter(|r| matches!(r.fate, Fate::Collapsed { .. }))
             .count()
             .min(20) as u16;
-        self.entropy = (self.entropy + 2 + critical / 2 + prior_deaths / 4).min(1000);
+        self.entropy =
+            (self.entropy + self.rules().base_entropy + critical / 2 + prior_deaths / 4).min(1000);
         self.update_epoch(&mut events);
-        if tick % 20 == 0 {
+        if tick % self.rules().crisis_interval == 0 {
             if let Some(index) = graph
                 .links()
                 .iter()
@@ -538,7 +668,7 @@ impl Timeline {
                 });
             }
         }
-        if tick % 15 == 0 && tick > 0 {
+        if tick % self.rules().branch_interval == 0 && tick > 0 {
             let parent = graph
                 .universes()
                 .iter()
@@ -596,12 +726,12 @@ impl Timeline {
         }
         self.update_epoch(&mut events);
         let survivors = self.survivor_population(graph);
-        let result = if survivors * 100 < self.initial_population * SURVIVAL_PERCENT {
+        let result = if survivors * 100 < self.initial_population * self.rules().survival_percent {
             CampaignStatus::Defeat(Defeat::Population)
-        } else if tick >= CAMPAIGN_TICKS {
-            if self.entropy > ENTROPY_LIMIT {
+        } else if tick >= self.rules().ticks {
+            if self.entropy > self.rules().entropy_limit {
                 CampaignStatus::Defeat(Defeat::Entropy)
-            } else if self.critical_links(graph) > MAX_CRITICAL_LINKS {
+            } else if self.critical_links(graph) > self.rules().critical_limit {
                 CampaignStatus::Defeat(Defeat::CriticalIncursions)
             } else {
                 CampaignStatus::Victory
@@ -728,6 +858,7 @@ mod tests {
         assert_eq!(g.universes()[0].population_millions, 2400);
         assert_eq!(g.universes()[1].population_millions, 0);
         assert_eq!(t.records()[1].fate, Fate::Merged { tick: 2, into: 0 });
+        assert_eq!(t.successor_chain(1), Some(vec![1, 0]));
         assert!(g.links()[0].separated && g.links()[1].separated);
         assert_eq!((g.links()[2].a, g.links()[2].b), (0, 2));
         assert_eq!(

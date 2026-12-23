@@ -2,7 +2,7 @@
 
 **Every reality has a fault line.** An original strategy simulation about an interdimensional authority trying to keep interconnected realities alive.
 
-INCURSION 0.4 adds dynamic timelines and a survival campaign to the technology and civilisation simulation to the seeded simulation engine and 2D Bevy command map. Universes drift out of alignment, shared links accumulate pressure, and a dying universe can send destructive shocks through its neighbours. Limited energy forces you to choose which connections to sever and which realities to stabilise.
+INCURSION 0.5 adds campaign saves, deterministic historical replay, three difficulty settings, intelligence forecasts and reality genealogy to the dynamic timeline simulation and 2D Bevy command map. Universes drift out of alignment, shared links accumulate pressure, and a dying universe can send destructive shocks through its neighbours. Limited energy forces you to choose which connections to sever and which realities to stabilise.
 
 ## Run
 
@@ -38,7 +38,7 @@ The desktop campaign starts paused with timeline dynamics, research and autonomo
 | D | Separate a non-quiet connection permanently; costs 60 energy |
 | A | Deliver supplies and cohesion aid (20 energy) |
 | M | Mediate selected connection (+35 trust, 15 energy) |
-| F | Cycle physical, civilisation, research and timeline telemetry |
+| F | Cycle physics, civilisation, research, timeline, intelligence and genealogy |
 | Q / E | Select technology |
 | P / U | Prioritise selected technology / restore autonomous research |
 | G | Grant up to 35 insight (24 energy) |
@@ -47,11 +47,17 @@ The desktop campaign starts paused with timeline dynamics, research and autonomo
 | J | Merge selected link’s neighbour into selected reality (50 energy) |
 | H | Purge entropy and local scars (35 energy) |
 | R | Restart the same seeded campaign |
+| F5 / F9 | Save / load live campaign |
+| [ / ] | Move five ticks in read-only replay |
+| Esc | Return to live campaign |
+| Y | Cycle difficulty before any ticks or commands |
 
 Blue/green realities are healthy; redder ones are unstable; grey ones are collapsed. Orange/red connections indicate high pressure; gold highlights the selected connection. The campaign ends at tick 150 or earlier on population defeat.
 
 ## Code map
 
+- `src/persistence.rs`: versioned deterministic save, validation and decision replay.
+- `src/intelligence.rs`: non-mutating conditional forecasts and risk ranking.
 - `src/timeline.rs`: dynamic graph, lineage, mergers, entropy, crisis pulses and objectives.
 - `src/research.rs`: technology prerequisites, laboratories, knowledge diffusion, and expedition lifecycle.
 - `src/civilisation.rs`: autonomous economies, doctrines, treaties, trade, repairs and evacuation.
@@ -67,7 +73,7 @@ No third-party fictional universes or characters are used. Bevy is an optional d
 
 ## Milestone boundary
 
-No persistence, multi-faction elections, military simulation, audio, online services or 3D assets yet. Diplomacy is bilateral, and each universe has one representative civilisation. Economic units and balance parameters are fictional gameplay abstractions. The map uses generated abstract markers. Future work should add replay serialization, balancing across many seeds, and a longer strategy campaign.
+No multi-faction elections, military simulation, audio, online services or 3D assets yet. Diplomacy is bilateral, and each universe has one representative civilisation. Economic units and balance parameters are fictional gameplay abstractions. The map uses generated abstract markers. Future work should add balancing across many seeds and a longer strategy campaign.
 
 ## Autonomous civilisations
 
@@ -85,4 +91,8 @@ Eight technologies, including the relic-gated Null Lattice, are independently re
 
 ## Timeline campaign
 
-Preserve at least 65% of the original population, with entropy ≤700 and no more than three critical incursion links at tick 150. Branches split population; mergers preserve population by archiving the source into its surviving neighbour. Collapse creates persistent scars and entropy. See [timeline rules](docs/timelines.md).
+On Standard difficulty, preserve at least 65% of the original population, with entropy ≤700 and no more than three critical incursion links at tick 150. Branches split population; mergers preserve population by archiving the source into its surviving neighbour. Collapse creates persistent scars and entropy. See [timeline rules](docs/timelines.md).
+
+## Save, resume and inspect
+
+See [campaign persistence](docs/persistence.md) for the file format, difficulty rules, CLI commands and replay semantics.

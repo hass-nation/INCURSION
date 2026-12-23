@@ -19,6 +19,10 @@ jobs:
       - run: cargo run --locked --no-default-features --bin incursion-cli -- 42 100 director
       - run: cargo run --locked --no-default-features --bin incursion-cli -- 42 150 timeline
       - run: cargo run --locked --no-default-features --bin incursion-cli -- 42 150 campaign
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- record 42 16 standard 30 /tmp/incursion-ci.save auto
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- resume /tmp/incursion-ci.save 15 auto
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- replay /tmp/incursion-ci.save 20
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- inspect /tmp/incursion-ci.save 0
   client:
     runs-on: ubuntu-latest
     steps:
