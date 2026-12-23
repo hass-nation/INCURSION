@@ -3,6 +3,7 @@ pub mod advisor;
 pub mod audit;
 mod balance;
 pub use balance::*;
+mod chronicle;
 mod civilisation;
 mod generation;
 mod intelligence;
@@ -18,6 +19,7 @@ mod story;
 mod timeline;
 mod warfare;
 
+pub use chronicle::*;
 pub use civilisation::*;
 pub use generation::generate;
 pub use intelligence::*;

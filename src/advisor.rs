@@ -85,6 +85,7 @@ pub fn action_label(a: &Intervention) -> String {
         Intervention::Aid(i) => format!("Aid reality #{i}"),
         Intervention::FundResearch(i) => format!("Fund research #{i}"),
         Intervention::PurgeEntropy(i) => format!("Purge entropy at #{i}"),
+        Intervention::ResolveIncident(i, c) => format!("{} incident #{i}", c.name()),
         Intervention::ResolveCrisis(i, c) => format!("{} crisis #{i}", c.name()),
         Intervention::Diplomacy(i, stance) => format!("{} with faction #{i}", stance.name()),
         _ => format!("{a:?}"),
@@ -92,6 +93,14 @@ pub fn action_label(a: &Intervention) -> String {
 }
 fn candidates(s: &Simulation) -> Vec<(Intervention, &'static str)> {
     let mut out = Vec::new();
+    if let Some(i) = s.chronicle().and_then(|c| c.pending()) {
+        for choice in [CrisisChoice::Protect, CrisisChoice::Exploit] {
+            out.push((
+                Intervention::ResolveIncident(i.id, choice),
+                "Open cultural incident",
+            ));
+        }
+    }
     let g = s.graph();
     if let Some(story) = s.story() {
         if let Some(c) = story.pending_crisis() {

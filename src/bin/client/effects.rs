@@ -35,6 +35,7 @@ pub struct Animation {
     pub collapse: BTreeMap<usize, f64>,
     previous: Vec<bool>,
     crisis: Option<usize>,
+    incident: Option<usize>,
     banner: Option<(f64, String)>,
 }
 fn hash(mut n: u32) -> u32 {
@@ -186,6 +187,7 @@ pub fn animate_state(s: Res<Session>, time: Res<Time>, mut state: ResMut<Animati
         state.previous.clear();
         state.banner = None;
         state.crisis = None;
+        state.incident = None;
     }
     let crisis = s
         .sim()
@@ -197,6 +199,18 @@ pub fn animate_state(s: Res<Session>, time: Res<Time>, mut state: ResMut<Animati
             state.banner = Some((now, format!("DIMENSIONAL ALERT  /  {kind}  /  #{world:02}")));
         }
         state.crisis = Some(id);
+    }
+    let incident = s.sim().chronicle().and_then(|c| c.pending());
+    if let Some(i) = incident {
+        if state.incident != Some(i.id) && !changed && s.replay.is_none() {
+            state.banner = Some((
+                now,
+                format!("ARCHIVE ALERT / {} / #{:02}", i.kind.name(), i.world),
+            ));
+        }
+        state.incident = Some(i.id);
+    } else {
+        state.incident = None;
     }
     for u in graph.universes() {
         if !changed && state.previous.get(u.id) == Some(&false) && u.collapsed {
@@ -300,7 +314,18 @@ pub fn layout(
                         && !graph.universes()[l.a].collapsed
                         && !graph.universes()[l.b].collapsed
                         && l.stage() >= Stage::Convergence;
-                    let width = if selected || hover {
+                    let incident = s.view == 5
+                        && s.sim()
+                            .chronicle()
+                            .and_then(|c| c.pending())
+                            .is_some_and(|i| i.link == n.0);
+                    let width = if incident {
+                        if d.reduced_motion {
+                            4.
+                        } else {
+                            3.5 + 1.0 * (phase + n.0 as f32).sin()
+                        }
+                    } else if selected || hover {
                         3.5
                     } else if critical {
                         if d.reduced_motion {
@@ -312,7 +337,7 @@ pub fn layout(
                         1.3
                     };
                     sprite.custom_size = Some(Vec2::new((dx * dx + dy * dy).sqrt(), width));
-                    if hover && !selected {
+                    if hover && !selected && !incident {
                         sprite.color = deck::CYAN;
                     }
                 }
@@ -353,6 +378,11 @@ pub fn layout(
                 .story()
                 .and_then(|st| st.pending_crisis())
                 .is_some_and(|c| c.world == n.0);
+            let incident = s
+                .sim()
+                .chronicle()
+                .and_then(|c| c.pending())
+                .is_some_and(|i| i.world == n.0);
             let unstable = !u.collapsed && u.stability < 550;
             let mut size = if selected {
                 56.
@@ -368,11 +398,11 @@ pub fn layout(
             } else {
                 Color::srgba(0.25, 0.65, 0.8, 0.30)
             };
-            if crisis || unstable {
+            if crisis || incident || unstable {
                 if !d.reduced_motion {
                     size += 6. * (phase + n.0 as f32).sin();
                 }
-                color = if crisis {
+                color = if crisis || incident {
                     Color::srgba(1., 0.2, 0.55, 0.9)
                 } else {
                     Color::srgba(1., 0.38, 0.25, 0.65)

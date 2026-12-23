@@ -2,7 +2,7 @@
 
 ## First session
 
-The desktop defaults to Academy / Story / Alpha with warfare disabled.
+In the v1.0 alpha, the desktop defaults to Academy / Story / Alpha with warfare disabled. Since v1.1, the default profile is Chronicles; selecting Alpha in the menu restores the mechanics described below.
 Launch, then use the Campaign tab to complete the four guided lessons:
 focus and stabilise, focus and mediate, focus and fund research, then
 advance five ticks. The objective bar includes the exact controls.

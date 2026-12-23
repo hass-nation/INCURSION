@@ -36,6 +36,7 @@ jobs:
           set -euo pipefail
           target/release/incursion-cli --version
           target/release/incursion-cli audit 0 2 8 1 "${RUNNER_TEMP}/audit.csv"
+          target/release/incursion-cli audit 0 2 8 1 "${RUNNER_TEMP}/chronicles.csv" chronicles
           mkdir -p package/INCURSION dist
           cp target/release/incursion target/release/incursion-cli README.md docs/production.md package/INCURSION/
           tar -czf dist/INCURSION-linux-x86_64.tar.gz -C package INCURSION
@@ -47,6 +48,8 @@ jobs:
           & target/release/incursion-cli.exe --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & target/release/incursion-cli.exe audit 0 2 8 1 "$env:RUNNER_TEMP/audit.csv"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & target/release/incursion-cli.exe audit 0 2 8 1 "$env:RUNNER_TEMP/chronicles.csv" chronicles
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force package/INCURSION, dist | Out-Null
           Copy-Item target/release/incursion.exe,target/release/incursion-cli.exe,README.md,docs/production.md package/INCURSION/

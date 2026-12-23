@@ -80,3 +80,20 @@ current topology. Advisor candidate trials use cloned Simulation instances,
 validate commands normally, and do not touch the decision journal. Suggested
 scenario progression prepares a menu draft, not a new campaign.
 See [alpha guide](alpha.md) for formulas and reproduction.
+
+## Ruleset 9: Universe Chronicles
+
+An optional `Chronicle` state is appended to Simulation. It is synchronized
+with timeline lineage before civic/research phases and after topology commands;
+existing ID/signature records never move. Its pending deadline pulse runs before
+physics, culture trust bias runs inside diplomacy before relation transitions,
+and affinity/capstone progress runs after ordinary project selection and funding.
+The capstone pressure/shock effects enter the ordinary simultaneous damage and
+cascade phases, while its civic effects enter the next civic tick. After terminal
+objective evaluation, the incident scheduler either closes a pending incident
+or opens a new one on a live route. The incident archive is bounded by the
+150-tick campaign (at most 12 incidents); identity/capstone records are bounded
+by MAX_UNIVERSES. Incident pressure lookup is O(12) per edge. All additional
+state is fingerprinted in ruleset 9 and replayed from the same seed and commands.
+Rulesets 7 and 8 retain historical debug fingerprints through a version-specific
+projection. See [Chronicles](chronicles.md) for concrete mechanics and controls.

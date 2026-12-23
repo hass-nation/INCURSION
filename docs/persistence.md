@@ -1,4 +1,4 @@
-# Campaign command and persistence (0.5–1.0 alpha)
+# Campaign command and persistence (0.5–1.1 alpha)
 
 ## Authoritative state and replay
 
@@ -17,7 +17,7 @@ even while inspecting a historical snapshot.
 
 ## Save format
 
-UTF-8, LF-terminated text, format version 1, ruleset 7 (Classic) or 8 (Alpha). Fixed header and fields:
+UTF-8, LF-terminated text, format version 1, ruleset 7 (Classic), 8 (Alpha), or 9 (Chronicles). Fixed header and fields:
 seed, original universe count, difficulty name, warfare on/off, scenario name, final tick, number of decisions,
 then one `tick command arguments` row per decision. The final two rows are
 `state` and `checksum`, each a 16-digit hexadecimal FNV-1a value. The state
@@ -35,7 +35,7 @@ a uniquely named sibling temporary file before renaming it over the destination;
 the containing directory is not fsynced, so this is not a guarantee of recovery
 after power failure. Concurrent writers are last-successful-rename wins.
 Ruleset changes (including changes to Debug representation or command semantics)
-require a version bump. Ruleset 5 and 6 saves verify their original fingerprints and load as Sandbox; ruleset 5 has warfare disabled, ruleset 6 retains its saved warfare flag. Saving upgrades them to ruleset 7. Ruleset 7 saves retain their exact historical fingerprint and remain on Classic; ruleset 8 fingerprints include the immutable Alpha profile. The header determines the rules used during reconstruction. Other unsupported rulesets are rejected. No arbitrary custom-graph import exists.
+require a version bump. Ruleset 5 and 6 saves verify their original fingerprints and load as Sandbox; ruleset 5 has warfare disabled, ruleset 6 retains its saved warfare flag. Saving upgrades them to ruleset 7. Ruleset 7 saves retain their exact historical fingerprint and remain on Classic; ruleset 8 fingerprints include the immutable Alpha profile and omit the new absent Chronicle state. Ruleset 9 includes the entire Chronicle state and accepts the new incident command, `incident <id> <protect|exploit>`. A real ruleset 8 save fixture verifies byte-exact compatibility. The header determines the rules used during reconstruction. Other unsupported rulesets are rejected. No arbitrary custom-graph import exists.
 
 ## Classic difficulty
 

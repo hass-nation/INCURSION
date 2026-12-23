@@ -50,6 +50,16 @@ jobs:
           cargo run --locked --bin incursion-cli -- alpha academy 42 16 story 10 /tmp/alpha.save advisor
           cargo run --locked --bin incursion-cli -- advise /tmp/alpha.save
           cargo run --locked --bin incursion-cli -- replay /tmp/alpha.save 5
+      - name: Chronicles incident and deterministic audit
+        run: |
+          cargo run --locked --bin incursion-cli -- chronicles sandbox 42 16 story 12 /tmp/chronicles.save observe
+          cargo run --locked --bin incursion-cli -- order /tmp/chronicles.save incident 0 protect
+          cargo run --locked --bin incursion-cli -- resume /tmp/chronicles.save 9 observe
+          cargo run --locked --bin incursion-cli -- inspect /tmp/chronicles.save 0
+          cargo run --locked --bin incursion-cli -- replay /tmp/chronicles.save 12
+          cargo run --release --locked --bin incursion-cli -- audit 130000 100 16 1 /tmp/chronicles-serial.csv chronicles
+          cargo run --release --locked --bin incursion-cli -- audit 130000 100 16 4 /tmp/chronicles-parallel.csv chronicles
+          cmp /tmp/chronicles-serial.csv /tmp/chronicles-parallel.csv
       - name: Managed save smoke test
         env:
           INCURSION_DATA_DIR: /tmp/incursion-managed
