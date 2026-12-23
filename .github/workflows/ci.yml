@@ -17,6 +17,8 @@ jobs:
       - run: cargo run --locked --no-default-features --bin incursion-cli -- 42 100 council
       - run: cargo run --locked --no-default-features --bin incursion-cli -- 42 100 frontier
       - run: cargo run --locked --no-default-features --bin incursion-cli -- 42 100 director
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- 42 150 timeline
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- 42 150 campaign
   client:
     runs-on: ubuntu-latest
     steps:

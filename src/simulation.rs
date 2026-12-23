@@ -1,6 +1,7 @@
 use crate::{
-    CivilEvent, Civilisations, Graph, Research, ResearchError, ResearchEvent, Stage, Technology,
-    UniverseId, AID_COST, EXPEDITION_COST, MAX_PRESSURE, MAX_STABILITY, MEDIATE_COST,
+    CampaignStatus, CivilEvent, Civilisations, Graph, Research, ResearchError, ResearchEvent,
+    Stage, Technology, Timeline, TimelineError, TimelineEvent, UniverseId, AID_COST, BRANCH_COST,
+    EXPEDITION_COST, MAX_PRESSURE, MAX_STABILITY, MEDIATE_COST, MERGE_COST, PURGE_COST,
     RESEARCH_GRANT_COST,
 };
 use std::collections::VecDeque;
@@ -13,6 +14,7 @@ pub const SEPARATE_COST: u32 = 60;
 pub enum Event {
     Civil(CivilEvent),
     Research(ResearchEvent),
+    Timeline(TimelineEvent),
     StageChanged {
         link: usize,
         from: Stage,
@@ -44,6 +46,9 @@ pub enum Intervention {
     AutoResearch(UniverseId),
     FundResearch(UniverseId),
     LaunchExpedition(UniverseId, usize),
+    Branch(UniverseId),
+    Merge(UniverseId, usize),
+    PurgeEntropy(UniverseId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,6 +58,7 @@ pub enum ActionError {
     InsufficientEnergy,
     CivilisationsDisabled,
     Research(ResearchError),
+    Timeline(TimelineError),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,6 +70,7 @@ pub struct Simulation {
     events: VecDeque<Event>,
     civilisations: Option<Civilisations>,
     research: Option<Research>,
+    timeline: Option<Timeline>,
 }
 
 impl Simulation {
@@ -82,6 +89,7 @@ impl Simulation {
             events: VecDeque::new(),
             civilisations: None,
             research: None,
+            timeline: None,
         }
     }
     /// Enable the political/economic layer while retaining the same physics.
@@ -96,6 +104,24 @@ impl Simulation {
         let mut sim = Self::with_civilisations(graph);
         sim.research = Some(research);
         sim
+    }
+    pub fn with_timelines(graph: Graph, seed: u64) -> Self {
+        let timeline = Timeline::new(&graph, seed);
+        let mut sim = Self::with_research(graph);
+        sim.timeline = Some(timeline);
+        let events = sim.timeline.as_mut().unwrap().after_tick(&sim.graph, 0);
+        for e in events {
+            sim.log(Event::Timeline(e));
+        }
+        sim
+    }
+    pub fn timeline(&self) -> Option<&Timeline> {
+        self.timeline.as_ref()
+    }
+    pub fn campaign_finished(&self) -> bool {
+        self.timeline
+            .as_ref()
+            .is_some_and(|t| t.status() != CampaignStatus::Ongoing)
     }
     pub fn research(&self) -> Option<&Research> {
         self.research.as_ref()
@@ -150,7 +176,51 @@ impl Simulation {
     }
     /// Atomic checks before mutation; a rejected intervention leaves the entire state unchanged.
     pub fn intervene(&mut self, action: Intervention) -> Result<(), ActionError> {
+        if self.campaign_finished() {
+            return Err(ActionError::Timeline(TimelineError::Finished));
+        }
+        let timeline_action = match action {
+            Intervention::Branch(_) => Some(BRANCH_COST),
+            Intervention::Merge(_, _) => Some(MERGE_COST),
+            Intervention::PurgeEntropy(_) => Some(PURGE_COST),
+            _ => None,
+        };
+        if let Some(cost) = timeline_action {
+            let t = self
+                .timeline
+                .as_mut()
+                .ok_or(ActionError::Timeline(TimelineError::Disabled))?;
+            if self.energy < cost {
+                return Err(ActionError::InsufficientEnergy);
+            }
+            let c = self
+                .civilisations
+                .as_mut()
+                .expect("timeline requires civic mode");
+            let r = self
+                .research
+                .as_mut()
+                .expect("timeline requires research mode");
+            let events = match action {
+                Intervention::Branch(id) => t.branch(&mut self.graph, c, r, id, self.tick, false),
+                Intervention::Merge(id, link) => {
+                    t.merge(&mut self.graph, c, r, id, link, self.tick)
+                }
+                Intervention::PurgeEntropy(id) => t.purge(&self.graph, id),
+                _ => unreachable!(),
+            }
+            .map_err(ActionError::Timeline)?;
+            self.energy -= cost;
+            for e in events {
+                self.log(Event::Timeline(e));
+            }
+            self.close_inactive_treaties();
+            return Ok(());
+        }
         let event = match action {
+            Intervention::Branch(_) | Intervention::Merge(_, _) | Intervention::PurgeEntropy(_) => {
+                unreachable!()
+            }
             Intervention::AutoResearch(id) => {
                 let r = self
                     .research
@@ -289,11 +359,21 @@ impl Simulation {
 
     /// One discrete tick: phase drift, edge pressure, simultaneous damage, then cascade waves.
     pub fn step(&mut self) {
-        if self.living() == 0 {
+        if self.living() == 0 || self.campaign_finished() {
             return;
         }
         self.tick = self.tick.saturating_add(1);
         self.energy = (self.energy + 3).min(ENERGY_CAP);
+        if let (Some(t), Some(c), Some(r)) = (
+            &mut self.timeline,
+            &mut self.civilisations,
+            &mut self.research,
+        ) {
+            let events = t.before_tick(&mut self.graph, c, r, self.tick);
+            for e in events {
+                self.log(Event::Timeline(e));
+            }
+        }
         for u in &mut self.graph.universes {
             if !u.collapsed {
                 u.phase = (u.phase + u.drift).rem_euclid(1000);
@@ -338,7 +418,11 @@ impl Simulation {
             let change = (260 - distance) * i32::from(l.weight) / 5000 + fragility
                 - 12
                 - effects[l.a].pressure_damping
-                - effects[l.b].pressure_damping;
+                - effects[l.b].pressure_damping
+                + self
+                    .timeline
+                    .as_ref()
+                    .map_or(0, |t| t.pressure_bias(l.a, l.b));
             l.pressure = (i32::from(l.pressure) + change).clamp(0, i32::from(MAX_PRESSURE)) as u16;
             let new = l.stage();
             if old != new {
@@ -369,6 +453,12 @@ impl Simulation {
         }
         self.resolve_cascades();
         self.close_inactive_treaties();
+        if let Some(t) = &mut self.timeline {
+            let events = t.after_tick(&self.graph, self.tick);
+            for e in events {
+                self.log(Event::Timeline(e));
+            }
+        }
     }
 
     /// Each frontier collapses simultaneously. Each severed edge shocks a still-live
@@ -429,5 +519,75 @@ impl Simulation {
             }
             wave += 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod timeline_integration_tests {
+    use super::*;
+    use crate::{Fate, Link, Universe};
+    #[test]
+    fn public_merge_spends_energy_once_and_does_not_count_deaths() {
+        let g = Graph::new(
+            (0..3)
+                .map(|id| Universe {
+                    id,
+                    name: format!("T{id}"),
+                    position: [id as i32, 0],
+                    phase: 0,
+                    drift: 0,
+                    stability: 1000,
+                    population_millions: 1000,
+                    collapsed: false,
+                })
+                .collect(),
+            vec![
+                Link {
+                    a: 0,
+                    b: 1,
+                    weight: 800,
+                    pressure: 400,
+                    separated: false,
+                },
+                Link {
+                    a: 1,
+                    b: 2,
+                    weight: 600,
+                    pressure: 300,
+                    separated: false,
+                },
+            ],
+        )
+        .unwrap();
+        let mut sim = Simulation::with_timelines(g, 42);
+        sim.research
+            .as_mut()
+            .unwrap()
+            .unlock_for_test(0, Technology::PhaseAnchors);
+        let c = sim.civilisations.as_mut().unwrap();
+        c.mediate(0);
+        c.mediate(0);
+        c.step(&mut sim.graph, 1);
+        sim.intervene(Intervention::Merge(0, 0)).unwrap();
+        assert_eq!(sim.energy(), 90 - MERGE_COST);
+        assert_eq!(sim.lost_millions(), 0);
+        assert_eq!(sim.living(), 2);
+        assert_eq!(sim.graph().universes()[1].population_millions, 0);
+        assert_eq!(
+            sim.timeline().unwrap().records()[1].fate,
+            Fate::Merged { tick: 0, into: 0 }
+        );
+        sim.step();
+        assert_eq!(sim.lost_millions(), 0);
+        assert_eq!(
+            sim.timeline().unwrap().survivor_population(sim.graph()),
+            3000
+        );
+        let old = sim.clone();
+        assert_eq!(
+            sim.intervene(Intervention::Merge(0, 0)),
+            Err(ActionError::InsufficientEnergy)
+        );
+        assert_eq!(sim, old);
     }
 }

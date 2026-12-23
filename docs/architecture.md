@@ -6,20 +6,20 @@ The renderer and real-time clock are outside the authoritative simulation. Start
 
 ## State
 
-A universe has a stable contiguous ID, integer 2D position, circular phase in [0,999], drift, stability in [0,1000], population in millions, and terminal collapsed flag. The graph is an undirected collection of sorted unique links with positive coupling weights in [1,1000], pressure in [0,1000], separation state and adjacency indices. The constructor validates the connected topology, bounds, IDs and link invariants. Separation does not reorder edges or IDs.
+A universe has a stable contiguous ID, integer 2D position, circular phase in [0,999], drift, stability in [0,1000], population in millions, and terminal collapsed flag. The graph is an undirected collection of sorted unique links with positive coupling weights in [1,1000], pressure in [0,1000], separation state and adjacency indices. The constructor validates the connected topology, bounds, IDs and link invariants. Separation does not reorder edges or IDs. In timeline mode branching and merging append vertices and links; merged tombstones retain IDs with zero population. Historical adjacency/edge positions are preserved. See [timeline dynamics](timelines.md).
 
 Generation uses SplitMix64 wrapping arithmetic with explicit integer coordinate distributions. Every node after the first connects to its nearest previous node, giving a spanning backbone. Two nearest-neighbour chords per node add local density; pairs are deduplicated and sorted. Coupling decreases with squared distance and is clamped. One seeded link begins in convergence. Generation is quadratic (plus per-node sorting); supported size is 2–256. No floating-point values enter authoritative state.
 
 ## Tick sequence
 
-1. Replenish three energy, capped at 150; advance each living universe's phase modulo 1000. In civilisation mode run the economic, diplomatic, joint repair and migration phases before physics (see [civilisations](civilisations.md)). In research mode use existing technologies for civic actions, then resolve expeditions and research discoveries; newly completed physical technology affects this tick (see [research](research.md)).
-2. For each surviving unseparated link, compute circular phase distance d, fragility f = floor((2000 - stability_a - stability_b)/85), and pressure change = trunc((260-d)*weight/5000) + f - 12. In research mode subtract both endpoints’ technological pressure damping. Clamp pressure to [0,1000].
+1. Replenish three energy, capped at 150; in timeline mode update entropy, crisis pulses and autonomous branching, then advance each living universe's phase modulo 1000. In civilisation mode run the economic, diplomatic, joint repair and migration phases before physics (see [civilisations](civilisations.md)). In research mode use existing technologies for civic actions, then resolve expeditions and research discoveries; newly completed physical technology affects this tick (see [research](research.md)).
+2. For each surviving unseparated link, compute circular phase distance d, fragility f = floor((2000 - stability_a - stability_b)/85), and pressure change = trunc((260-d)*weight/5000) + f - 12. In research mode subtract both endpoints’ technological pressure damping. In timeline mode add entropy and scar pressure bias. Clamp pressure to [0,1000].
 3. Stage is quiet (0–299), anomaly (300–499), contact (500–699), convergence (700–899), critical (900–1000). Damage to each endpoint is base stage damage (0,2,6,14,35 respectively) multiplied by ceil(weight/250). Record changes. In research mode reduce per-endpoint damage according to its technologies.
 4. Accumulate all incident damage from the same state snapshot before applying it. Universes without damage regain three stability, capped at 1000.
 5. Find all newly zero-stability universes, mark them collapsed together and count population lost once.
 6. For each collapsed frontier node, each unseparated incident link to a still-living universe transfers shock floor(300*weight/1000) + floor(pressure/5), then pressure is cleared. In research mode apply each receiving world’s technological shock reduction. Aggregate shocks across all sources before applying damage. Repeat wave detection until no further collapse occurs. A collapsed endpoint cannot emit again. Work per cascade is bounded by at most V frontiers and each edge is visited at most twice, plus the frontier scan.
 
-Worst-case tick complexity is O(E + V²) due to frontier scans, with O(E+V) temporary and persistent state beyond event capacity. No recursive stack growth. A world with no living universes stops advancing. In civilisation mode, close treaties after collapse and separation; the additional civic tick costs O(E + V log V) due to evacuation priority sorting.
+Worst-case tick complexity is O(E + V²) due to frontier scans, with O(E+V) temporary and persistent state beyond event capacity. No recursive stack growth. A world with no living universes stops advancing. Timeline campaigns also stop on terminal objectives. After collapse, mark lineage deaths once and add persistent scars and entropy. In civilisation mode, close treaties after collapse and separation; the additional civic tick costs O(E + V log V) due to evacuation priority sorting.
 
 ## Player actions
 
@@ -27,7 +27,7 @@ Interventions are validated before energy or state mutation. Stabilisation resto
 
 ## Verification plan
 
-Integration tests assert equal replay state, generation constraints, graph validation, pressure thresholds and dissipation, multi-wave collapse, intervention rollback, severed-link insulation, bounded telemetry and population conservation under multiple seeds. CI runs the headless tests and all six CLI modes and separately type-checks the Bevy client. Graphical playtesting remains a manual verification requirement; CI does not assert appearance or GPU support.
+Integration tests assert equal replay state, generation constraints, graph validation, pressure thresholds and dissipation, multi-wave collapse, intervention rollback, severed-link insulation, bounded telemetry and population conservation under multiple seeds. CI runs the headless tests and all eight CLI modes and separately type-checks the Bevy client. Graphical playtesting remains a manual verification requirement; CI does not assert appearance or GPU support.
 
 ## Technical references
 

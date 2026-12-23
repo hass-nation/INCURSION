@@ -35,3 +35,16 @@ Seed 42, 16 realities, 100 ticks:
 | director | 16 | 0 | 98 | 6 | 5 | 23 | 2 / 0 |
 
 This is not a general performance guarantee. Initial balancing made technologies too effective; costs were increased and damping/reductions reduced before verification. The UI has not been visually playtested.
+
+## Milestone 4 (0.4)
+
+Verified locally: 38 tests passed (29 previous plus nine timeline tests); formatting and Bevy compilation checks passed. All eight CLI modes completed. The original six retain exactly their previous seed-42 population outcomes. Dynamic tests exercise 16 seeded campaigns, append-only IDs, adjacency uniqueness, array alignment, population conservation, migration/trade/mission ledgers, atomic commands, branch capacity, merged archives, scars, cancellation and terminal objectives.
+
+Seed 42, 16 original realities, 150-tick deadline:
+
+| Mode | Result | Living | Population lost (million) | Entropy | Branches | Mergers | Crises | Critical links |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| timeline | Defeat (entropy) | 17 | 21,906 | 1,000 | 10 | 0 | 7 | 0 |
+| campaign | Victory | 21 | 0 | 52 | 10 | 5 | 7 | 0 |
+
+Both began with 77,395 million simulated people. Survivor counts can exceed 16 because of genuine graph growth; population is split, not created. The victory is one seeded result, not guaranteed for all seeds. The graphical map was type-checked, not visually playtested.
