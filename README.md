@@ -2,7 +2,7 @@
 
 **Every reality has a fault line.** An original strategy simulation about an interdimensional authority trying to keep interconnected realities alive.
 
-INCURSION 0.2 adds autonomous civilisations to the seeded simulation engine and 2D Bevy command map. Universes drift out of alignment, shared links accumulate pressure, and a dying universe can send destructive shocks through its neighbours. Limited energy forces you to choose which connections to sever and which realities to stabilise.
+INCURSION 0.3 adds technology and expeditions to autonomous civilisations to the seeded simulation engine and 2D Bevy command map. Universes drift out of alignment, shared links accumulate pressure, and a dying universe can send destructive shocks through its neighbours. Limited energy forces you to choose which connections to sever and which realities to stabilise.
 
 ## Run
 
@@ -13,6 +13,8 @@ cargo run --bin incursion-cli -- 42 100 observe
 cargo run --bin incursion-cli -- 42 100 defend
 cargo run --bin incursion-cli -- 42 100 civilisations
 cargo run --bin incursion-cli -- 42 100 council
+cargo run --bin incursion-cli -- 42 100 frontier
+cargo run --bin incursion-cli -- 42 100 director
 cargo test
 ```
 
@@ -22,7 +24,7 @@ For the desktop client, install the platform dependencies described in the [Bevy
 cargo run --release --features client --bin incursion
 ```
 
-The desktop campaign starts paused with autonomous civilisations enabled. Headless `observe` and `defend` retain the original physics-only rules; `civilisations` enables self-governing factions, while `council` combines them with the forecasting intervention policy. The map shows interconnected realities (diamonds), live coupling (lines), and a command panel with the selected reality, connection, and latest event.
+The desktop campaign starts paused with research and autonomous civilisations enabled. Headless `observe` and `defend` retain the original physics-only rules; `civilisations` enables self-governing factions, while `council` combines them with the forecasting intervention policy. The new `frontier` mode runs autonomous research and surveys; `director` adds global forecasting interventions. The map shows interconnected realities (diamonds), live coupling (lines), and a command panel with the selected reality, connection, and latest event.
 
 | Key | Action |
 |---|---|
@@ -34,13 +36,18 @@ The desktop campaign starts paused with autonomous civilisations enabled. Headle
 | D | Separate a non-quiet connection permanently; costs 60 energy |
 | A | Deliver supplies and cohesion aid (20 energy) |
 | M | Mediate selected connection (+35 trust, 15 energy) |
-| F | Toggle between physical and civilisation telemetry |
+| F | Cycle physical, civilisation and research telemetry |
+| Q / E | Select technology |
+| P / U | Prioritise selected technology / restore autonomous research |
+| G | Grant up to 35 insight (24 energy) |
+| X | Launch a survey on the selected link (30 energy) |
 | R | Restart the same seeded campaign |
 
 Blue/green realities are healthy; redder ones are unstable; grey ones are collapsed. Orange/red connections indicate high pressure; gold highlights the selected connection. The prototype is a survival sandbox rather than a completed campaign.
 
 ## Code map
 
+- `src/research.rs`: technology prerequisites, laboratories, knowledge diffusion, and expedition lifecycle.
 - `src/civilisation.rs`: autonomous economies, doctrines, treaties, trade, repairs and evacuation.
 - `src/model.rs`: validated, canonical weighted graph and stage model.
 - `src/generation.rs`: SplitMix64 procedural generation and connected topology.
@@ -54,7 +61,7 @@ No third-party fictional universes or characters are used. Bevy is an optional d
 
 ## Milestone boundary
 
-No persistence, multi-faction elections, research tree, military simulation, audio, online services or 3D assets yet. Diplomacy is bilateral, and each universe has one representative civilisation. Economic units and balance parameters are fictional gameplay abstractions. The map uses generated abstract markers. Future work should add replay serialization, balancing across many seeds, and a longer strategy campaign.
+No persistence, multi-faction elections, military simulation, audio, online services or 3D assets yet. Diplomacy is bilateral, and each universe has one representative civilisation. Economic units and balance parameters are fictional gameplay abstractions. The map uses generated abstract markers. Future work should add replay serialization, balancing across many seeds, and a longer strategy campaign.
 
 ## Autonomous civilisations
 
@@ -65,3 +72,7 @@ No persistence, multi-faction elections, research tree, military simulation, aud
 - Migration consumes the source civilisation's credits and reserves finite destination capacity. Population moved is not population created; a refugee can later be lost if the destination collapses.
 
 See [civilisation rules](docs/civilisations.md) for formulas, ordering and limits.
+
+## Research and expeditions
+
+Eight technologies, including the relic-gated Null Lattice, are independently researched by each civilisation. Technologies change physical damage, supplies and evacuation throughput. Expeditions can fail, be cancelled by closed routes or reveal rare discoveries. See [research rules](docs/research.md).

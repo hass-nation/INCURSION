@@ -1,6 +1,6 @@
 //! Deterministic, optional political and economic layer. All units are abstract
 //! game values except population, which is measured in millions.
-use crate::{Graph, UniverseId, MAX_STABILITY};
+use crate::{Graph, Research, UniverseId, MAX_STABILITY};
 
 pub const STOCK_CAP: u32 = 5_000;
 pub const AID_COST: u32 = 20;
@@ -162,6 +162,9 @@ impl Civilisations {
     pub fn societies(&self) -> &[Civilisation] {
         &self.societies
     }
+    pub(crate) fn societies_mut(&mut self) -> &mut [Civilisation] {
+        &mut self.societies
+    }
     pub fn diplomacy(&self) -> &[Diplomacy] {
         &self.diplomacy
     }
@@ -217,7 +220,16 @@ impl Civilisations {
 
     /// Ordered economic phases: production/consumption, local decisions,
     /// relations, reciprocal trading/repair, then simultaneous migration.
+    #[cfg(test)]
     pub(crate) fn step(&mut self, graph: &mut Graph, tick: u64) -> Vec<CivilEvent> {
+        self.step_with_research(graph, tick, None)
+    }
+    pub(crate) fn step_with_research(
+        &mut self,
+        graph: &mut Graph,
+        tick: u64,
+        research: Option<&Research>,
+    ) -> Vec<CivilEvent> {
         let mut events = Vec::new();
         for (i, u) in graph.universes.iter_mut().enumerate() {
             if u.collapsed {
@@ -231,6 +243,7 @@ impl Civilisations {
                 Doctrine::Mercantile => 145,
                 Doctrine::Isolationist => 125,
             };
+            let efficiency = efficiency + research.map_or(0, |r| r.effects(i).production_bonus);
             let production = (u64::from(d) * efficiency * u64::from(u.stability) / 100_000)
                 .min(u64::from(STOCK_CAP)) as u32;
             c.supplies = (c.supplies + production).min(STOCK_CAP);
@@ -408,10 +421,12 @@ impl Civilisations {
         for (_, from, to, idx) in plans {
             let u = &graph.universes[from];
             let limit = u.population_millions.saturating_sub(1);
-            let qty = (u.population_millions / 12)
+            let bonus = research.map_or(0, |r| r.effects(from).evacuation_bonus);
+            let divisor = if bonus > 0 { 8 } else { 12 };
+            let qty = (u.population_millions / divisor)
                 .max(1)
                 .min(limit)
-                .min(500)
+                .min(500 + bonus)
                 .min(room[to])
                 .min(self.societies[from].credits.saturating_mul(25));
             if qty == 0 {

@@ -54,7 +54,34 @@ fn defend(sim: &mut Simulation) {
                     .map(|(i, _)| Intervention::Mediate(i)),
             )
     });
-    for action in candidates.chain(civic_candidates) {
+    let research_candidates = sim.research().into_iter().flat_map(|r| {
+        r.labs()
+            .iter()
+            .enumerate()
+            .filter(|(i, l)| {
+                !sim.graph().universes()[*i].collapsed
+                    && l.completed() < incursion::TECH_COUNT
+                    && l.insight < 30
+            })
+            .map(|(i, _)| Intervention::FundResearch(i))
+            .chain(r.labs().iter().enumerate().filter_map(|(i, _)| {
+                let c = sim.civilisations()?;
+                sim.graph()
+                    .incident_links(i)?
+                    .iter()
+                    .copied()
+                    .filter(|&link| {
+                        r.expedition_eligibility(sim.graph(), c, i, link, sim.tick())
+                            .is_ok()
+                    })
+                    .min_by_key(|&link| (sim.graph().links()[link].pressure, link))
+                    .map(|link| Intervention::LaunchExpedition(i, link))
+            }))
+    });
+    for action in candidates
+        .chain(civic_candidates)
+        .chain(research_candidates)
+    {
         let mut trial = sim.clone();
         if trial.intervene(action.clone()).is_ok() {
             let score = forecast(&trial);
@@ -72,21 +99,31 @@ fn defend(sim: &mut Simulation) {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help") || args.len() > 3 {
-        println!("incursion-cli [seed] [ticks] [observe|defend|civilisations|council]");
+        println!(
+            "incursion-cli [seed] [ticks] [observe|defend|civilisations|council|frontier|director]"
+        );
         return Ok(());
     }
     let seed = args.first().map(|a| a.parse()).transpose()?.unwrap_or(42);
     let ticks: u64 = args.get(1).map(|a| a.parse()).transpose()?.unwrap_or(100);
     let mode = args.get(2).map(String::as_str).unwrap_or("observe");
-    let (defensive, civic) = match mode {
-        "observe" => (false, false),
-        "defend" => (true, false),
-        "civilisations" => (false, true),
-        "council" => (true, true),
-        _ => return Err("expected observe, defend, civilisations or council".into()),
+    let (defensive, civic, research) = match mode {
+        "observe" => (false, false, false),
+        "defend" => (true, false, false),
+        "civilisations" => (false, true, false),
+        "council" => (true, true, false),
+        "frontier" => (false, true, true),
+        "director" => (true, true, true),
+        _ => {
+            return Err(
+                "expected observe, defend, civilisations, council, frontier or director".into(),
+            )
+        }
     };
     let graph = generate(seed, 16)?;
-    let mut sim = if civic {
+    let mut sim = if research {
+        Simulation::with_research(graph)
+    } else if civic {
         Simulation::with_civilisations(graph)
     } else {
         Simulation::new(graph)
@@ -133,6 +170,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .count();
         let joint: u64 = c.diplomacy().iter().map(|d| d.joint_repairs).sum();
         println!("Civilisations: {repairs} local repairs | {joint} joint repairs | {treaties} active accords | {} migrated million | {} supplies traded", c.total_migrated(), c.total_traded());
+    }
+    if let Some(r) = sim.research() {
+        let discoveries: usize = r.labs().iter().map(|l| l.completed()).sum();
+        let relics: u32 = r.labs().iter().map(|l| l.relics).sum();
+        let null = r
+            .labs()
+            .iter()
+            .filter(|l| l.knows(incursion::Technology::NullLattice))
+            .count();
+        println!("Research: {discoveries} discoveries | {relics} relics | {null} null lattices | {} surveys | {} failed | {} cancelled",r.successful_expeditions(),r.failed_expeditions(),r.cancelled_expeditions());
     }
     Ok(())
 }
