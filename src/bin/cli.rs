@@ -1,3 +1,5 @@
+#[path = "cli/production.rs"]
+mod production;
 use incursion::{
     generate, Campaign, CrisisChoice, Difficulty, Goal, IntelReport, Intervention, Lesson,
     Scenario, Simulation, Stage, Stance, AUTHORITY,
@@ -213,6 +215,16 @@ fn defend(sim: &mut Simulation) {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("audit") => return production::audit_command(&args),
+        Some("slots") => return production::slots_command(&args),
+        Some("stats") => return production::stats_command(&args),
+        Some("--version") => {
+            println!("INCURSION {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        _ => {}
+    }
     if matches!(
         args.first().map(String::as_str),
         Some("record" | "record-war" | "story" | "resume" | "replay" | "inspect" | "order")
@@ -224,6 +236,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "incursion-cli [seed] [ticks] [observe|defend|civilisations|council|frontier|director|timeline|campaign|warfare|warfront]"
         );
         println!("story <scenario> <seed> <count> <difficulty> <ticks> <file> [auto|observe]\nrecord / record-war <seed> <count> <difficulty> <ticks> <file> [auto|observe]\nresume <file> <ticks> [auto|observe]\nreplay <file> <tick>\ninspect <file> [universe-id]\norder <file> recruit <world> | deploy <world> <link> <units> | diplomacy <faction> <peace|alliance|war> | crisis <id> <protect|exploit> | stabilise <world> | mediate <link> | fund <world>");
+        println!("audit <first-seed> <seed-count> <worlds> <workers> <csv-file>\nslots list | import/export/recover <slot> <file>\nstats <save-file>");
         return Ok(());
     }
     let seed = args.first().map(|a| a.parse()).transpose()?.unwrap_or(42);

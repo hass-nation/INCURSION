@@ -110,6 +110,7 @@ fn main() {
                 deck::mouse_input,
                 input,
                 advance,
+                autosave,
                 sync_map,
                 sync_fleet_markers,
                 redraw,
@@ -218,8 +219,19 @@ fn faction_color(f: usize) -> Color {
 fn sync_fleet_markers(
     mut commands: Commands,
     session: Res<Session>,
+    mut last: Local<Option<(u64, u64, usize, usize)>>,
     mut markers: Query<(Entity, &FleetMarker, &mut Transform, &mut Sprite)>,
 ) {
+    let key = (
+        session.revision,
+        session.sim().tick(),
+        session.campaign.decisions().len(),
+        session.view,
+    );
+    if *last == Some(key) {
+        return;
+    }
+    *last = Some(key);
     let sim = session.sim();
     let fleets = if session.view == 6 {
         sim.warfare().map_or(&[][..], |w| w.fleets())
@@ -300,23 +312,11 @@ fn input(
         return;
     }
     if pressed(KeyCode::F5) {
-        session.message = match session.campaign.save("incursion.quicksave") {
-            Ok(()) => "Live campaign saved.".into(),
-            Err(e) => format!("Save: {e}"),
-        };
+        session.message = deck.save_selected(&session);
     }
     if pressed(KeyCode::F9) {
-        match Campaign::load("incursion.quicksave") {
-            Ok(c) => {
-                session.campaign = c;
-                session.replay = None;
-                session.running = false;
-                session.selected = 0;
-                session.edge_cursor = 0;
-                session.revision = session.revision.wrapping_add(1);
-                session.message = "Campaign restored.".into();
-            }
-            Err(e) => session.message = format!("Load: {e}"),
+        if let Err(e) = deck.restore_selected(&mut session, false) {
+            session.message = format!("Load: {e}");
         }
         return;
     }
@@ -559,6 +559,10 @@ fn advance(time: Res<Time>, mut session: ResMut<Session>, deck: Res<deck::Deck>)
     if deck.menu || !session.running {
         return;
     }
+    let duration = std::time::Duration::from_secs_f32(deck.tick_seconds());
+    if session.timer.duration() != duration {
+        session.timer.set_duration(duration);
+    }
     session.timer.tick(time.delta());
     let elapsed = session.timer.times_finished_this_tick();
     for _ in 0..elapsed {
@@ -569,9 +573,46 @@ fn advance(time: Res<Time>, mut session: ResMut<Session>, deck: Res<deck::Deck>)
         session.message = "Campaign concluded. Press R to restart.".into();
     }
 }
+// Automatic saves never touch manual slots and never serialize a replay.
+fn autosave(
+    mut session: ResMut<Session>,
+    deck: Res<deck::Deck>,
+    mut last: Local<Option<(u64, u64, bool)>>,
+) {
+    if !deck.autosave || deck.menu || session.replay.is_some() {
+        return;
+    }
+    let tick = session.campaign.simulation().tick();
+    let finished = session.sim().campaign_finished();
+    let key = (session.revision, tick / 10, finished);
+    if tick == 0 || (tick < 10 && !finished) || *last == Some(key) {
+        return;
+    }
+    *last = Some(key);
+    if let Err(e) = deck
+        .store
+        .save(incursion::save_store::Slot::Auto, &session.campaign)
+    {
+        session.message = format!("Autosave failed: {e}");
+    }
+}
+#[derive(PartialEq, Eq)]
+struct RedrawKey {
+    revision: u64,
+    tick: u64,
+    decisions: usize,
+    selected: usize,
+    link: usize,
+    view: usize,
+    tech: usize,
+    running: bool,
+    hovered: Option<incursion::presentation::MapHit>,
+    message: String,
+}
 fn redraw(
     session: Res<Session>,
     mut intel_cache: Local<Option<((u64, u64, usize), IntelReport)>>,
+    mut last: Local<Option<RedrawKey>>,
     mut nodes: Query<(&Reality, &mut Sprite), Without<Connection>>,
     mut connections: Query<(&Connection, &mut Sprite), Without<Reality>>,
     deck: Res<deck::Deck>,
@@ -585,6 +626,22 @@ fn redraw(
         session.sim().tick(),
         session.campaign.decisions().len(),
     );
+    let redraw_key = RedrawKey {
+        revision: key.0,
+        tick: key.1,
+        decisions: key.2,
+        selected: session.selected,
+        link: edge_idx,
+        view: session.view,
+        tech: session.tech_cursor,
+        running: session.running,
+        hovered: deck.hovered,
+        message: session.message.clone(),
+    };
+    if last.as_ref() == Some(&redraw_key) {
+        return;
+    }
+    *last = Some(redraw_key);
     if session.view == 4 && intel_cache.as_ref().is_none_or(|(old, _)| *old != key) {
         *intel_cache = Some((key, IntelReport::forecast(session.sim(), 8)));
     }
@@ -812,6 +869,14 @@ fn redraw(
         })
         .unwrap_or_else(|| "No events recorded".into());
     for mut text in &mut hud {
+        if session.view == 7 && session.sim().campaign_finished() && session.replay.is_none() {
+            let summary = incursion::audit::CampaignSummary::from_campaign(&session.campaign);
+            let achievements = summary.achievements();
+            **text = format!("CAMPAIGN SUMMARY / {}\n\n{:?} / TICK {}\n\nPOPULATION\n{} / {} million ({:.2}%)\nLost: {} million\n\nRealities: {}\nEntropy: {}\nCritical links: {}\nMissions: {}\nBattles: {}\nCommands: {}\n\nACCOMPLISHMENTS\n{}\n\n{}",
+                session.campaign.scenario().name(), summary.status, summary.tick, summary.survivors, summary.initial_population, summary.survival_basis_points() as f64 / 100., summary.lost, summary.living, summary.entropy, summary.critical, summary.missions, summary.battles, summary.commands,
+                if achievements.is_empty() {"None this campaign".into()} else {achievements.join("\n")}, session.message);
+            continue;
+        }
         if session.view == 7 {
             if let Some(s) = session.sim().story() {
                 let mission = s
@@ -1053,6 +1118,7 @@ mod client_tests {
                     deck::mouse_input,
                     input,
                     advance,
+                    autosave,
                     sync_map,
                     sync_fleet_markers,
                     redraw,
@@ -1159,5 +1225,61 @@ mod client_tests {
             app.world().resource::<deck::Deck>().nav,
             incursion::presentation::MapNavigation::default()
         );
+    }
+    #[test]
+    fn managed_slots_settings_autosave_and_explicit_recovery() {
+        use incursion::save_store::{SaveStore, Slot, SlotState};
+        let mut app = test_app();
+        let root =
+            std::env::temp_dir().join(format!("incursion-client-v09-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        let store = SaveStore::new(root);
+        app.world_mut().resource_mut::<deck::Deck>().store = store.clone();
+
+        click(&mut app, 130., 545.); // speed
+        click(&mut app, 280., 545.); // reduced motion
+        click(&mut app, 430., 545.); // auto-save
+        click(&mut app, 700., 650.); // slot 2
+        let deck = app.world().resource::<deck::Deck>();
+        assert_eq!(deck.speed, 2);
+        assert!(deck.reduced_motion && deck.autosave);
+        assert_eq!(deck.slot, Slot::Two);
+        click(&mut app, 280., 216.); // Academy
+        click(&mut app, 660., 384.); // Story
+        click(&mut app, 860., 541.); // launch
+        click(&mut app, 275., 667.); // save tick 0
+        assert_eq!(store.load(Slot::Two, false).unwrap().simulation().tick(), 0);
+        click(&mut app, 175., 667.); // step
+        click(&mut app, 275., 667.); // save tick 1, retains previous
+        assert_eq!(store.load(Slot::Two, false).unwrap().simulation().tick(), 1);
+        assert_eq!(store.load(Slot::Two, true).unwrap().simulation().tick(), 0);
+        for _ in 0..9 {
+            click(&mut app, 175., 667.);
+        }
+        assert_eq!(
+            store.load(Slot::Auto, false).unwrap().simulation().tick(),
+            10
+        );
+        assert_eq!(store.inspect(Slot::One, false), SlotState::Empty);
+        assert_eq!(store.load(Slot::Two, false).unwrap().simulation().tick(), 1);
+        click(&mut app, 475., 667.); // replay
+        assert!(app.world().resource::<Session>().replay.is_some());
+        assert_eq!(
+            store.load(Slot::Auto, false).unwrap().simulation().tick(),
+            10
+        );
+        click(&mut app, 1208., 37.); // menu from replay
+        click(&mut app, 1040., 650.); // previous
+        assert_eq!(app.world().resource::<Session>().sim().tick(), 0);
+        assert!(app.world().resource::<Session>().replay.is_none());
+        assert!(!app.world().resource::<deck::Deck>().menu);
+        assert_eq!(store.load(Slot::Two, false).unwrap().simulation().tick(), 1);
     }
 }

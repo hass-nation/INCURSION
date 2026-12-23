@@ -2,9 +2,11 @@
 
 **Every reality has a fault line.** An original strategy simulation about an interdimensional authority trying to keep interconnected realities alive.
 
-INCURSION 0.8 adds an interactive command deck, campaign selection, a navigable multiverse map, animated dimensional hazards and an optional original synthesized soundscape atop the deterministic narrative, warfare and physics simulation. Universes drift out of alignment, shared links accumulate pressure, and a dying universe can send destructive shocks through its neighbours. Limited energy forces you to choose which connections to sever and which realities to stabilise.
+INCURSION 0.9 adds managed save slots, automatic checkpoints, campaign summaries, reduced-motion and pacing options, a reproducible multi-seed audit and Windows/Linux package builds atop the interactive multiverse strategy game. Universes drift out of alignment, shared links accumulate pressure, and a dying universe can send destructive shocks through its neighbours. Limited energy forces you to choose which connections to sever and which realities to stabilise.
 
 ## Run
+
+Download an x86-64 Windows or Linux archive from a successful [Desktop packages workflow](https://github.com/hass-nation/INCURSION/actions/workflows/package.yml) run. See [production guide](docs/production.md) for launch, save paths, recovery and packaging details.
 
 Install stable Rust using [rustup](https://rustup.rs/). The headless simulator needs no graphics libraries.
 
@@ -34,7 +36,7 @@ The desktop opens to the campaign menu. Choose Academy to learn the controls, Fr
 
 Left-click a reality or connection to select it; right-drag to pan, scroll to zoom, and click **Fit map** to reset the viewport. The eight tabs expose physics, civilisation, research, timelines, intelligence, genealogy, warfare and campaign information. The contextual command row and run/step/save/replay controls use the same validated commands as the keyboard. Press F10 or Escape to open the pause menu (Escape returns to live when in replay).
 
-Headless CLI modes and save/replay behavior are unchanged. See [client architecture and controls](docs/client.md) for the presentation layer and [verification](docs/verification.md) for test status.
+Existing headless modes and save/replay rules remain compatible. Managed slots replace the desktop quicksave; import any old quicksave explicitly with the CLI. The [balance report](docs/balance-v09.md) records 6,000 paired policy trials. See [client architecture and controls](docs/client.md) for the presentation layer and [verification](docs/verification.md) for test status.
 
 | Key | Action |
 |---|---|
@@ -55,7 +57,7 @@ Headless CLI modes and save/replay behavior are unchanged. See [client architect
 | J | Merge selected link’s neighbour into selected reality (50 energy) |
 | H | Purge entropy and local scars (35 energy) |
 | R | Restart the same seeded campaign |
-| F5 / F9 | Save / load live campaign |
+| F5 / F9 | Save / load selected campaign slot |
 | [ / ] | Move five ticks in read-only replay |
 | Esc / F10 | Return to live from replay (Esc), otherwise pause menu; F10 always opens menu |
 | Y | Cycle difficulty before any ticks or commands |
@@ -82,6 +84,8 @@ Cyan/green realities are healthy; redder ones are unstable; grey ones are collap
 - `src/generation.rs`: SplitMix64 procedural generation and connected topology.
 - `src/simulation.rs`: tick, interventions, event stream and collapse propagation.
 - `src/bin/cli.rs`: repeatable observe/defend experiments.
+- `src/audit.rs`: paired policy audit, full reconstruction checks and campaign summary.
+- `src/save_store.rs`: managed save generations, import/export and recovery.
 - `src/bin/client.rs`: Bevy session, authoritative command dispatch and tick timer.
 - `src/bin/client/{deck,effects,audio}.rs`: mouse command deck, visual effects and optional playback.
 - `src/presentation.rs`: tested viewport projection, clipping and picking.

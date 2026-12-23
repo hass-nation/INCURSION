@@ -1,0 +1,4 @@
+# Save journals and legacy fixtures are byte-exact checksummed data.
+# Never allow Windows checkout line-ending conversion to alter the bytes.
+*.save -text
+*.quicksave -text

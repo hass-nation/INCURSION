@@ -37,6 +37,19 @@ jobs:
       - run: cargo run --locked --no-default-features --bin incursion-cli -- replay /tmp/incursion-story.save 12
       - run: cargo run --locked --no-default-features --bin incursion-cli -- story exodus 42 16 story 150 /tmp/incursion-exodus.save auto
       - run: cargo run --locked --no-default-features --bin incursion-cli -- story cold-war 42 16 standard 150 /tmp/incursion-coldwar.save auto
+      - name: Paired deterministic campaign audit
+        run: |
+          cargo run --release --locked --bin incursion-cli -- audit 0 150 16 1 /tmp/audit-serial.csv
+          cargo run --release --locked --bin incursion-cli -- audit 0 150 16 4 /tmp/audit-parallel.csv
+          cmp /tmp/audit-serial.csv /tmp/audit-parallel.csv
+      - name: Managed save smoke test
+        env:
+          INCURSION_DATA_DIR: /tmp/incursion-managed
+        run: |
+          cargo run --locked --bin incursion-cli -- slots import 1 /tmp/incursion-story.save
+          cargo run --locked --bin incursion-cli -- slots list
+          cargo run --locked --bin incursion-cli -- slots export 1 /tmp/incursion-export.save
+          cargo run --locked --bin incursion-cli -- stats /tmp/incursion-export.save
   client:
     runs-on: ubuntu-latest
     steps:

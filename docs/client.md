@@ -1,4 +1,4 @@
-# Desktop command deck (0.8)
+# Desktop command deck (0.9)
 
 The optional Bevy 0.15 client is a presentation of the same deterministic
 campaign that the CLI runs. It does not introduce new simulation rules,
@@ -15,8 +15,7 @@ cargo run --release --features client-audio --bin incursion
 Choose a scenario, difficulty, seed and starting count (8–48, in steps of
 eight). Academy requires warfare off and Cold War requires warfare on.
 Launch creates a fresh paused campaign; resume retains the current campaign
-without applying menu draft settings. Load uses the existing
-`incursion.quicksave` file; errors are displayed rather than replacing state.
+without applying menu draft settings. Load uses the selected managed slot; errors are displayed rather than replacing state. Load previous explicitly loads the validated backup. See [production guide](production.md) for save locations and importing legacy quicksaves.
 Opening the menu pauses simulation. Enter launches the draft and Escape
 resumes an existing session. F10 opens the menu from gameplay.
 
@@ -58,7 +57,7 @@ transient animation history on campaign replacement or replay navigation.
 
 The interface uses a fixed 1280 × 800 logical canvas, mouse and keyboard, and
 procedurally generated 2D art. It has no mobile, accessibility-navigation,
-resizable-window, or 3D mode. Opening the menu pauses but does not autosave.
+resizable-window, or 3D mode. Opening the menu pauses; optional automatic checkpoints run at tick intervals, not on menu entry.
 The engine's save ruleset remains version 7. Audio playback and actual GPU
 rendering require suitable devices; the headless ECS tests exercise input
 and state changes without claiming a rendered or audible playtest.
