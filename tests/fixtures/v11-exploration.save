@@ -1,0 +1,28 @@
+INCURSION-SAVE 1 11
+seed 42
+count 16
+difficulty standard
+warfare on
+scenario cold-war
+tick 30
+decisions 18
+0 scout 5 0
+0 separate 14
+2 recruit 5
+4 recruit 5
+6 mediate 1
+8 recruit 5
+10 recruit 5
+12 recruit 8
+14 recruit 8
+15 crisis 0 protect
+16 incident 0 exploit
+17 recruit 8
+19 mediate 3
+21 stabilise 13
+23 recruit 8
+24 incident 1 exploit
+25 colonise 8 0
+28 recruit 10
+state 01b2fe8b8fbbb878
+checksum 9490bf8473f4d959
