@@ -1,0 +1,14 @@
+INCURSION-SAVE 1 10
+seed 42
+count 16
+difficulty story
+warfare off
+scenario sandbox
+tick 4
+decisions 4
+0 build 8 anchor
+0 build 8 relay
+0 cancel-construction 8 relay
+4 repair-installation 8 anchor
+state 03ef134f4dfbf157
+checksum 2619ead1e1f5eaa0

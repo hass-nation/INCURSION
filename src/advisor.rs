@@ -82,6 +82,9 @@ pub fn action_label(a: &Intervention) -> String {
         Intervention::Build(id, k) => format!("Build {} at #{id}", k.name()),
         Intervention::Upgrade(id, k) => format!("Upgrade {} at #{id}", k.name()),
         Intervention::RepairInstallation(id, k) => format!("Repair {} at #{id}", k.name()),
+        Intervention::Explore(id, signal, mission) => {
+            format!("{mission:?} signal #{signal} from #{id}")
+        }
         Intervention::CancelConstruction(id, k) => format!("Cancel {} at #{id}", k.name()),
         Intervention::Stabilise(i) => format!("Stabilise reality #{i}"),
         Intervention::Separate(i) => format!("Separate link #{i}"),
@@ -173,6 +176,36 @@ pub fn infrastructure_candidates(s: &Simulation) -> Vec<Intervention> {
     }
     out
 }
+/// Suggest only known, affordable-stage exploration missions. Never reads unscouted survey data.
+pub fn exploration_candidates(s: &Simulation) -> Vec<Intervention> {
+    use crate::{ExplorationMission::*, SignalState};
+    let Some(e) = s.exploration() else {
+        return Vec::new();
+    };
+    let g = s.graph();
+    let civic = s.civilisations().unwrap();
+    let mut origins: Vec<_> = g.universes().iter().filter(|u| !u.collapsed && u.stability >= 650 && civic.societies()[u.id].supplies >= crate::FLEET_SUPPLIES && s.warfare().is_none_or(|w| w.territories()[u.id].owner == Some(crate::AUTHORITY)) && !e.signals().iter().any(|signal| matches!(signal.state, SignalState::Fleet { origin, .. } if origin == u.id))).collect();
+    origins.sort_by_key(|u| (Reverse(u.stability), Reverse(u.population_millions), u.id));
+    let mut out = Vec::new();
+    for signal in e.signals() {
+        if let SignalState::Integrated { world } = signal.state {
+            out.push(Intervention::Explore(world, signal.id, Excavate));
+        }
+    }
+    for signal in e.signals() {
+        if signal.state == SignalState::Surveyed {
+            if let Some(u) = origins.iter().find(|u| u.population_millions >= 100) {
+                out.push(Intervention::Explore(u.id, signal.id, Colonise));
+            }
+        }
+    }
+    if let Some(u) = origins.first() {
+        if let Some(signal) = e.signals().iter().find(|x| x.state == SignalState::Unknown) {
+            out.push(Intervention::Explore(u.id, signal.id, Scout));
+        }
+    }
+    out
+}
 fn candidates(s: &Simulation) -> Vec<(Intervention, &'static str)> {
     let mut out = Vec::new();
     if let Some(i) = s.chronicle().and_then(|c| c.pending()) {
@@ -232,6 +265,9 @@ fn candidates(s: &Simulation) -> Vec<(Intervention, &'static str)> {
     for (i, _) in links.iter().take(5) {
         out.push((Intervention::Separate(*i), "Incursion pressure"));
         out.push((Intervention::Mediate(*i), "Preserve cooperation"));
+    }
+    for a in exploration_candidates(s).into_iter().take(3) {
+        out.push((a, "Frontier exploration"));
     }
     for a in infrastructure_candidates(s).into_iter().take(6) {
         out.push((a, "Long-term infrastructure"));

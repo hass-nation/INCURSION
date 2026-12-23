@@ -14,7 +14,7 @@ use std::{
 };
 
 pub const SAVE_VERSION: u32 = 1;
-pub const RULESET_VERSION: u32 = 10;
+pub const RULESET_VERSION: u32 = 11;
 pub const MAX_SAVE_BYTES: usize = 256 * 1024;
 pub const MAX_DECISIONS: usize = 4096;
 static TEMP_NONCE: AtomicU64 = AtomicU64::new(0);
@@ -284,6 +284,7 @@ impl Campaign {
             "INCURSION-SAVE 1 8" => BalanceProfile::Alpha,
             "INCURSION-SAVE 1 9" => BalanceProfile::Chronicles,
             "INCURSION-SAVE 1 10" => BalanceProfile::Infrastructure,
+            "INCURSION-SAVE 1 11" => BalanceProfile::Exploration,
             _ => return Err(SaveError::UnsupportedVersion),
         };
         let seed = parse_num(field(next(&mut lines)?, "seed")?)?;
@@ -413,7 +414,9 @@ fn checksum(bytes: &[u8]) -> u64 {
 fn classic_debug(sim: &Simulation) -> String {
     let debug = format!("{sim:?}");
     let prefix = debug
-        .strip_suffix(", balance: Classic, chronicle: None, infrastructure: None }")
+        .strip_suffix(
+            ", balance: Classic, chronicle: None, infrastructure: None, exploration: None }",
+        )
         .expect("classic profile encoding");
     format!("{prefix} }}")
 }
@@ -423,14 +426,20 @@ fn fingerprint(sim: &Simulation) -> u64 {
     } else if sim.balance_profile() == BalanceProfile::Alpha {
         let debug = format!("{sim:?}");
         let prefix = debug
-            .strip_suffix(", chronicle: None, infrastructure: None }")
+            .strip_suffix(", chronicle: None, infrastructure: None, exploration: None }")
             .expect("alpha profile encoding");
         checksum(format!("{prefix} }}").as_bytes())
     } else if sim.balance_profile() == BalanceProfile::Chronicles {
         let debug = format!("{sim:?}");
         let prefix = debug
-            .strip_suffix(", infrastructure: None }")
+            .strip_suffix(", infrastructure: None, exploration: None }")
             .expect("chronicles projection");
+        checksum(format!("{prefix} }}").as_bytes())
+    } else if sim.balance_profile() == BalanceProfile::Infrastructure {
+        let debug = format!("{sim:?}");
+        let prefix = debug
+            .strip_suffix(", exploration: None }")
+            .expect("infrastructure projection");
         checksum(format!("{prefix} }}").as_bytes())
     } else {
         checksum(format!("{sim:?}").as_bytes())
@@ -444,6 +453,14 @@ fn tech_code(t: Technology) -> usize {
 }
 fn encode_action(action: &Intervention) -> String {
     match *action {
+        Intervention::Explore(id, signal, mission) => format!(
+            "{} {id} {signal}",
+            match mission {
+                crate::ExplorationMission::Scout => "scout",
+                crate::ExplorationMission::Colonise => "colonise",
+                crate::ExplorationMission::Excavate => "excavate",
+            }
+        ),
         Intervention::Stabilise(id) => format!("stabilise {id}"),
         Intervention::Separate(i) => format!("separate {i}"),
         Intervention::Aid(id) => format!("aid {id}"),
@@ -471,6 +488,15 @@ fn decode_action(s: &str) -> Result<Intervention, SaveError> {
     let op = next(&mut tokens)?;
     let first: usize = parse_num(next(&mut tokens)?)?;
     let a = match op {
+        "scout" | "colonise" | "excavate" => Intervention::Explore(
+            first,
+            parse_num(next(&mut tokens)?)?,
+            match op {
+                "scout" => crate::ExplorationMission::Scout,
+                "colonise" => crate::ExplorationMission::Colonise,
+                _ => crate::ExplorationMission::Excavate,
+            },
+        ),
         "stabilise" => Intervention::Stabilise(first),
         "separate" => Intervention::Separate(first),
         "aid" => Intervention::Aid(first),

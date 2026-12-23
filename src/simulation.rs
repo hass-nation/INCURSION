@@ -17,6 +17,7 @@ pub enum Event {
     Civil(CivilEvent),
     Chronicle(crate::ChronicleEvent),
     Infrastructure(crate::InfrastructureEvent),
+    Exploration(crate::ExplorationEvent),
     War(WarEvent),
     Story(StoryEvent),
     Research(ResearchEvent),
@@ -64,6 +65,7 @@ pub enum Intervention {
     Upgrade(UniverseId, crate::InstallationKind),
     RepairInstallation(UniverseId, crate::InstallationKind),
     CancelConstruction(UniverseId, crate::InstallationKind),
+    Explore(UniverseId, usize, crate::ExplorationMission),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,6 +80,7 @@ pub enum ActionError {
     Story(StoryError),
     Chronicle(crate::ChronicleError),
     Infrastructure(crate::InfrastructureError),
+    Exploration(crate::ExplorationError),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,6 +98,7 @@ pub struct Simulation {
     balance: BalanceProfile,
     chronicle: Option<crate::Chronicle>,
     infrastructure: Option<crate::Infrastructure>,
+    exploration: Option<crate::Exploration>,
 }
 
 impl Simulation {
@@ -119,6 +123,7 @@ impl Simulation {
             balance: BalanceProfile::Classic,
             chronicle: None,
             infrastructure: None,
+            exploration: None,
         }
     }
     /// Enable the political/economic layer while retaining the same physics.
@@ -170,18 +175,29 @@ impl Simulation {
         sim.balance = profile;
         if matches!(
             profile,
-            BalanceProfile::Chronicles | BalanceProfile::Infrastructure
+            BalanceProfile::Chronicles
+                | BalanceProfile::Infrastructure
+                | BalanceProfile::Exploration
         ) {
             sim.chronicle = Some(crate::Chronicle::new(seed, sim.timeline.as_ref().unwrap()));
         }
-        if profile == BalanceProfile::Infrastructure {
+        if matches!(
+            profile,
+            BalanceProfile::Infrastructure | BalanceProfile::Exploration
+        ) {
             sim.infrastructure = Some(crate::Infrastructure::new(&sim.graph));
+        }
+        if profile == BalanceProfile::Exploration {
+            sim.exploration = Some(crate::Exploration::new(seed, sim.graph.universes().len()));
         }
         if scenario != Scenario::Sandbox {
             sim.story = Some(Story::new(scenario, seed));
             sim.update_story(None);
         }
         sim
+    }
+    pub fn exploration(&self) -> Option<&crate::Exploration> {
+        self.exploration.as_ref()
     }
     pub fn infrastructure(&self) -> Option<&crate::Infrastructure> {
         self.infrastructure.as_ref()
@@ -301,6 +317,26 @@ impl Simulation {
     pub fn intervene(&mut self, action: Intervention) -> Result<(), ActionError> {
         if self.campaign_finished() {
             return Err(ActionError::Timeline(TimelineError::Finished));
+        }
+        if let Intervention::Explore(origin, id, mission) = action {
+            let e = self
+                .exploration
+                .as_mut()
+                .ok_or(ActionError::Exploration(crate::ExplorationError::Disabled))?
+                .launch(
+                    &self.graph,
+                    self.civilisations.as_mut().unwrap(),
+                    &mut self.energy,
+                    self.tick,
+                    self.warfare.as_ref(),
+                    origin,
+                    id,
+                    mission,
+                )
+                .map_err(ActionError::Exploration)?;
+            self.log(Event::Exploration(e));
+            self.update_story(Some(&action));
+            return Ok(());
         }
         if let Intervention::Build(id, kind)
         | Intervention::Upgrade(id, kind)
@@ -452,6 +488,7 @@ impl Simulation {
             | Intervention::Upgrade(..)
             | Intervention::RepairInstallation(..)
             | Intervention::CancelConstruction(..)
+            | Intervention::Explore(..)
             | Intervention::Recruit(_)
             | Intervention::Deploy(..)
             | Intervention::Diplomacy(..)
@@ -788,6 +825,20 @@ impl Simulation {
             }
         }
         self.resolve_cascades();
+        if let Some(e) = &mut self.exploration {
+            for event in e.advance(
+                &mut self.graph,
+                self.civilisations.as_mut().unwrap(),
+                self.research.as_mut().unwrap(),
+                self.timeline.as_mut().unwrap(),
+                &mut self.energy,
+                self.tick,
+                self.warfare.as_ref(),
+            ) {
+                self.log(Event::Exploration(event));
+            }
+            self.sync_chronicle();
+        }
         self.sync_infrastructure();
         self.close_inactive_treaties();
         if let Some(t) = &mut self.timeline {

@@ -195,6 +195,7 @@ fn choose_action(sim: &Simulation) -> Option<Intervention> {
         .chain(war_candidates)
         .chain(story_candidates)
         .chain(incursion::advisor::infrastructure_candidates(sim))
+        .chain(incursion::advisor::exploration_candidates(sim))
         .chain(
             sim.chronicle()
                 .and_then(|c| c.pending())
@@ -247,6 +248,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 | "alpha"
                 | "chronicles"
                 | "infrastructure"
+                | "exploration"
                 | "resume"
                 | "replay"
                 | "inspect"
@@ -259,8 +261,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!(
             "incursion-cli [seed] [ticks] [observe|defend|civilisations|council|frontier|director|timeline|campaign|warfare|warfront]"
         );
-        println!("story / alpha / chronicles / infrastructure <scenario> <seed> <count> <difficulty> <ticks> <file> [auto|observe|triage|advisor]\nrecord / record-war <seed> <count> <difficulty> <ticks> <file> [auto|observe]\nresume <file> <ticks> [auto|observe]\nreplay <file> <tick>\ninspect <file> [universe-id]\norder <file> recruit <world> | deploy <world> <link> <units> | diplomacy <faction> <peace|alliance|war> | crisis <id> <protect|exploit> | incident <id> <protect|exploit> | stabilise <world> | mediate <link> | fund <world> | build/upgrade/repair-installation/cancel-construction <world> <anchor|bastion|laboratory|relay>");
-        println!("audit <first-seed> <seed-count> <worlds> <workers> <csv-file> [classic|alpha|chronicles|infrastructure]\nadvise <save-file>\nslots list | import/export/recover <slot> <file>\nstats <save-file>");
+        println!("story / alpha / chronicles / infrastructure / exploration <scenario> <seed> <count> <difficulty> <ticks> <file> [auto|observe|triage|advisor]\nrecord / record-war <seed> <count> <difficulty> <ticks> <file> [auto|observe]\nresume <file> <ticks> [auto|observe]\nreplay <file> <tick>\ninspect <file> [universe-id]\norder <file> recruit <world> | deploy <world> <link> <units> | diplomacy <faction> <peace|alliance|war> | crisis <id> <protect|exploit> | incident <id> <protect|exploit> | stabilise <world> | mediate <link> | fund <world> | build/upgrade/repair-installation/cancel-construction <world> <anchor|bastion|laboratory|relay> | scout/colonise/excavate <world> <signal>");
+        println!("audit <first-seed> <seed-count> <worlds> <workers> <csv-file> [classic|alpha|chronicles|infrastructure|exploration]\nadvise <save-file>\nslots list | import/export/recover <slot> <file>\nstats <save-file>");
         return Ok(());
     }
     let seed = args.first().map(|a| a.parse()).transpose()?.unwrap_or(42);
@@ -475,6 +477,19 @@ fn report(sim: &Simulation) {
     }
     war_report(sim);
     story_report(sim);
+    if let Some(e) = sim.exploration() {
+        println!("Exploration: {:?}", e.ledger());
+        for s in e.signals() {
+            println!(
+                "Signal #{} sector {} strength {}: {:?} {}",
+                s.id,
+                s.bearing,
+                s.strength,
+                s.state,
+                s.survey().map(|v| format!("{v:?}")).unwrap_or_default()
+            );
+        }
+    }
     if let Some(i) = sim.infrastructure() {
         let ledger = i.ledger();
         println!("Infrastructure: {} queued / {} completed / {} cancelled / {} destroyed / {} supply delivered",ledger.queued,ledger.completed,ledger.cancelled,ledger.destroyed,ledger.delivered);
@@ -512,7 +527,7 @@ fn report(sim: &Simulation) {
 }
 fn campaign_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     match (args[0].as_str(), args.len()) {
-        ("story" | "alpha" | "chronicles" | "infrastructure", 7 | 8) => {
+        ("story" | "alpha" | "chronicles" | "infrastructure" | "exploration", 7 | 8) => {
             let scenario: Scenario = args[1].parse()?;
             let mut c = Campaign::with_profile(
                 args[2].parse()?,
@@ -523,6 +538,7 @@ fn campaign_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                 match args[0].as_str() {
                     "chronicles" => BalanceProfile::Chronicles,
                     "infrastructure" => BalanceProfile::Infrastructure,
+                    "exploration" => BalanceProfile::Exploration,
                     "alpha" => BalanceProfile::Alpha,
                     _ => BalanceProfile::Classic,
                 },
@@ -551,8 +567,18 @@ fn campaign_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             let action = match (args[2].as_str(), args.len()) {
                 ("recruit", 4) => Intervention::Recruit(args[3].parse()?),
                 ("stabilise", 4) => Intervention::Stabilise(args[3].parse()?),
+                ("aid", 4) => Intervention::Aid(args[3].parse()?),
                 ("mediate", 4) => Intervention::Mediate(args[3].parse()?),
                 ("fund", 4) => Intervention::FundResearch(args[3].parse()?),
+                ("scout" | "colonise" | "excavate", 5) => Intervention::Explore(
+                    args[3].parse()?,
+                    args[4].parse()?,
+                    match args[2].as_str() {
+                        "scout" => incursion::ExplorationMission::Scout,
+                        "colonise" => incursion::ExplorationMission::Colonise,
+                        _ => incursion::ExplorationMission::Excavate,
+                    },
+                ),
                 ("build", 5) => Intervention::Build(args[3].parse()?, args[4].parse()?),
                 ("upgrade", 5) => Intervention::Upgrade(args[3].parse()?, args[4].parse()?),
                 ("repair-installation", 5) => {

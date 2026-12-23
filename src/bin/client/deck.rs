@@ -114,7 +114,7 @@ impl Default for Deck {
             block_game: true,
             virtual_key: None,
             menu_scenario: Scenario::Academy,
-            menu_profile: BalanceProfile::Infrastructure,
+            menu_profile: BalanceProfile::Exploration,
             menu_difficulty: Difficulty::Story,
             menu_warfare: false,
             menu_seed: 42,
@@ -318,7 +318,7 @@ fn axis(c: &mut Commands, r: Rect, labels: &[(&str, Action)], screen: Screen, ga
         );
     }
 }
-const VIEWS: [&str; 9] = [
+const VIEWS: [&str; 10] = [
     "Network",
     "Civilisation",
     "Research",
@@ -328,6 +328,7 @@ const VIEWS: [&str; 9] = [
     "War room",
     "Campaign",
     "Build",
+    "Explore",
 ];
 pub fn setup(mut c: Commands) {
     let game = Screen::Game;
@@ -495,7 +496,7 @@ pub fn setup(mut c: Commands) {
         game,
         5.,
     );
-    let actions: [&[(&str, Action)]; 9] = [
+    let actions: [&[(&str, Action)]; 10] = [
         &[
             ("Stabilise • 28", Action::Key(KeyCode::KeyS)),
             ("Separate • 60", Action::Key(KeyCode::KeyD)),
@@ -555,6 +556,13 @@ pub fn setup(mut c: Commands) {
             ("Upgrade", Action::Key(KeyCode::KeyU)),
             ("Repair", Action::Key(KeyCode::KeyH)),
             ("Cancel", Action::Key(KeyCode::KeyX)),
+        ],
+        &[
+            ("Prev signal", Action::Key(KeyCode::KeyQ)),
+            ("Next signal", Action::Key(KeyCode::KeyE)),
+            ("Scout 16E", Action::Key(KeyCode::KeyB)),
+            ("Colonise 38E", Action::Key(KeyCode::KeyU)),
+            ("Excavate 20E", Action::Key(KeyCode::KeyX)),
         ],
     ];
     for (i, row) in actions.iter().enumerate() {
@@ -803,6 +811,9 @@ fn enabled(a: Action, d: &Deck, s: &Session) -> bool {
             if s.replay.is_some() || s.sim().campaign_finished() {
                 return false;
             }
+            if s.view == 9 && matches!(k, KeyCode::KeyB | KeyCode::KeyU | KeyCode::KeyX) {
+                return s.sim().exploration().is_some();
+            }
             if s.view == 8
                 && matches!(
                     k,
@@ -857,7 +868,8 @@ fn activate(a: Action, d: &mut Deck, s: &mut Session) {
         Action::Autosave => d.autosave = !d.autosave,
         Action::Profile => {
             d.menu_profile = match d.menu_profile {
-                BalanceProfile::Infrastructure => BalanceProfile::Classic,
+                BalanceProfile::Infrastructure => BalanceProfile::Exploration,
+                BalanceProfile::Exploration => BalanceProfile::Classic,
                 BalanceProfile::Chronicles => BalanceProfile::Infrastructure,
                 BalanceProfile::Classic => BalanceProfile::Alpha,
                 BalanceProfile::Alpha => BalanceProfile::Chronicles,

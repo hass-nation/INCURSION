@@ -9,6 +9,7 @@ pub enum BalanceProfile {
     Alpha,
     Chronicles,
     Infrastructure,
+    Exploration,
 }
 impl BalanceProfile {
     pub const fn name(self) -> &'static str {
@@ -17,6 +18,7 @@ impl BalanceProfile {
             Self::Alpha => "alpha",
             Self::Chronicles => "chronicles",
             Self::Infrastructure => "infrastructure",
+            Self::Exploration => "exploration",
         }
     }
     pub const fn ruleset(self) -> u32 {
@@ -25,6 +27,7 @@ impl BalanceProfile {
             Self::Alpha => 8,
             Self::Chronicles => 9,
             Self::Infrastructure => 10,
+            Self::Exploration => 11,
         }
     }
     pub fn tuning(self, difficulty: Difficulty, initial_worlds: usize) -> BalanceTuning {
