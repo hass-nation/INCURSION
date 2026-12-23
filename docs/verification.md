@@ -48,3 +48,16 @@ Seed 42, 16 original realities, 150-tick deadline:
 | campaign | Victory | 21 | 0 | 52 | 10 | 5 | 7 | 0 |
 
 Both began with 77,395 million simulated people. Survivor counts can exceed 16 because of genuine graph growth; population is split, not created. The victory is one seeded result, not guaranteed for all seeds. The graphical map was type-checked, not visually playtested.
+
+## Milestone 5 (0.5)
+
+Local verification: 45 tests passed (38 prior, two save-format unit tests and
+five persistence/intelligence integration tests); Bevy client type-check passed.
+The new tests cover same-tick command order, dynamic topology, all encoded
+command variants, save replacement, corrupted and re-signed invalid files,
+difficulty-dependent simulation, historical lineage and independent forecast
+execution. Seed 42 Standard auto-policy smoke test saved at tick 30 (5 decisions),
+resumed to tick 45 (6 decisions) and replayed tick 20; the final state had 17
+living realities and zero million losses. Inspect exposes genealogy separately.
+These are reproducible synthetic simulation results, not a balance claim.
+The graphical client was type-checked, not visually playtested.

@@ -1,4 +1,4 @@
-use incursion::{generate, Intervention, Simulation, Stage};
+use incursion::{generate, Campaign, IntelReport, Intervention, Simulation, Stage};
 
 fn forecast(sim: &Simulation) -> i64 {
     let mut future = sim.clone();
@@ -33,7 +33,7 @@ fn forecast(sim: &Simulation) -> i64 {
         + i64::from(future.energy()) * 30
 }
 
-fn defend(sim: &mut Simulation) {
+fn choose_action(sim: &Simulation) -> Option<Intervention> {
     let mut best = forecast(sim);
     let mut choice = None;
     let candidates = sim
@@ -140,17 +140,28 @@ fn defend(sim: &mut Simulation) {
             }
         }
     }
-    if let Some(action) = choice {
+    choice
+}
+
+fn defend(sim: &mut Simulation) {
+    if let Some(action) = choose_action(sim) {
         let _ = sim.intervene(action);
     }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if matches!(
+        args.first().map(String::as_str),
+        Some("record" | "resume" | "replay" | "inspect")
+    ) {
+        return campaign_command(&args);
+    }
     if args.iter().any(|a| a == "--help") || args.len() > 3 {
         println!(
             "incursion-cli [seed] [ticks] [observe|defend|civilisations|council|frontier|director|timeline|campaign]"
         );
+        println!("record <seed> <count> <difficulty> <ticks> <file> [auto|observe]\nresume <file> <ticks> [auto|observe]\nreplay <file> <tick>\ninspect <file> [universe-id]");
         return Ok(());
     }
     let seed = args.first().map(|a| a.parse()).transpose()?.unwrap_or(42);
@@ -245,6 +256,92 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(t) = sim.timeline() {
         println!("Timeline: {:?} | tick {} | entropy {} | {} branches | {} merges | {} crises | survivors {} / {} million | {} critical links", t.status(),sim.tick(),t.entropy(),t.branches(),t.mergers(),t.crises(),t.survivor_population(sim.graph()),t.initial_population(),t.critical_links(sim.graph()));
+    }
+    Ok(())
+}
+
+fn advance_campaign(
+    c: &mut Campaign,
+    ticks: u64,
+    policy: Option<&String>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let auto = match policy.map(String::as_str).unwrap_or("observe") {
+        "auto" => true,
+        "observe" => false,
+        _ => return Err("expected auto or observe".into()),
+    };
+    for _ in 0..ticks.min(c.difficulty().rules().ticks) {
+        if c.simulation().campaign_finished() {
+            break;
+        }
+        if auto {
+            if let Some(action) = choose_action(c.simulation()) {
+                c.intervene(action).map_err(|e| format!("{e:?}"))?;
+            }
+        }
+        c.step();
+    }
+    Ok(())
+}
+fn report(sim: &Simulation) {
+    let r = IntelReport::forecast(sim, 8);
+    println!("Tick {} | living {} | energy {} | lost {}M | forecast through tick {}: +{}M lost, entropy {:?}",
+        sim.tick(), sim.living(), sim.energy(), sim.lost_millions(), r.projected_tick, r.projected_loss, r.projected_entropy);
+    for risk in r.realities.iter().take(8) {
+        println!("Reality {} | stability {} -> minimum {} | pressure {} | critical links {} | collapse {:?}",
+            risk.id,risk.stability,risk.minimum_stability,risk.max_pressure,risk.critical_links,risk.collapse_tick);
+    }
+}
+fn campaign_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    match (args[0].as_str(), args.len()) {
+        ("record", 6 | 7) => {
+            let mut c = Campaign::new(args[1].parse()?, args[2].parse()?, args[3].parse()?)?;
+            advance_campaign(&mut c, args[4].parse()?, args.get(6))?;
+            c.save(&args[5])?;
+            println!(
+                "Saved {} decisions; fingerprint {:016x}",
+                c.decisions().len(),
+                c.fingerprint()
+            );
+            report(c.simulation());
+        }
+        ("resume", 3 | 4) => {
+            let mut c = Campaign::load(&args[1])?;
+            advance_campaign(&mut c, args[2].parse()?, args.get(3))?;
+            c.save(&args[1])?;
+            println!(
+                "Saved {} decisions; fingerprint {:016x}",
+                c.decisions().len(),
+                c.fingerprint()
+            );
+            report(c.simulation());
+        }
+        ("replay", 3) => {
+            let c = Campaign::load(&args[1])?;
+            report(&c.snapshot_at(args[2].parse()?)?);
+        }
+        ("inspect", 2 | 3) => {
+            let c = Campaign::load(&args[1])?;
+            println!(
+                "Seed {} | {} | {} decisions | fingerprint {:016x}",
+                c.seed(),
+                c.difficulty().name(),
+                c.decisions().len(),
+                c.fingerprint()
+            );
+            report(c.simulation());
+            if let Some(id) = args.get(2) {
+                let id = id.parse()?;
+                let t = c.simulation().timeline().unwrap();
+                println!(
+                    "Ancestry: {:?} | children: {:?} | successors: {:?}",
+                    t.ancestry(id).ok_or("unknown reality")?,
+                    t.children(id).unwrap(),
+                    t.successor_chain(id).unwrap()
+                );
+            }
+        }
+        _ => return Err("invalid campaign command arguments; use --help".into()),
     }
     Ok(())
 }

@@ -1,8 +1,8 @@
 use crate::{
-    CampaignStatus, CivilEvent, Civilisations, Graph, Research, ResearchError, ResearchEvent,
-    Stage, Technology, Timeline, TimelineError, TimelineEvent, UniverseId, AID_COST, BRANCH_COST,
-    EXPEDITION_COST, MAX_PRESSURE, MAX_STABILITY, MEDIATE_COST, MERGE_COST, PURGE_COST,
-    RESEARCH_GRANT_COST,
+    CampaignStatus, CivilEvent, Civilisations, Difficulty, Graph, Research, ResearchError,
+    ResearchEvent, Stage, Technology, Timeline, TimelineError, TimelineEvent, UniverseId, AID_COST,
+    BRANCH_COST, EXPEDITION_COST, MAX_PRESSURE, MAX_STABILITY, MEDIATE_COST, MERGE_COST,
+    PURGE_COST, RESEARCH_GRANT_COST,
 };
 use std::collections::VecDeque;
 
@@ -106,7 +106,10 @@ impl Simulation {
         sim
     }
     pub fn with_timelines(graph: Graph, seed: u64) -> Self {
-        let timeline = Timeline::new(&graph, seed);
+        Self::with_difficulty(graph, seed, Difficulty::Standard)
+    }
+    pub fn with_difficulty(graph: Graph, seed: u64, difficulty: Difficulty) -> Self {
+        let timeline = Timeline::with_difficulty(&graph, seed, difficulty);
         let mut sim = Self::with_research(graph);
         sim.timeline = Some(timeline);
         let events = sim.timeline.as_mut().unwrap().after_tick(&sim.graph, 0);
@@ -363,7 +366,8 @@ impl Simulation {
             return;
         }
         self.tick = self.tick.saturating_add(1);
-        self.energy = (self.energy + 3).min(ENERGY_CAP);
+        self.energy = (self.energy + self.timeline.as_ref().map_or(3, |t| t.rules().energy_regen))
+            .min(ENERGY_CAP);
         if let (Some(t), Some(c), Some(r)) = (
             &mut self.timeline,
             &mut self.civilisations,
