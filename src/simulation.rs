@@ -1,4 +1,7 @@
-use crate::{Graph, Stage, UniverseId, MAX_PRESSURE, MAX_STABILITY};
+use crate::{
+    CivilEvent, Civilisations, Graph, Stage, UniverseId, AID_COST, MAX_PRESSURE, MAX_STABILITY,
+    MEDIATE_COST,
+};
 use std::collections::VecDeque;
 
 pub const ENERGY_CAP: u32 = 150;
@@ -7,6 +10,7 @@ pub const SEPARATE_COST: u32 = 60;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
+    Civil(CivilEvent),
     StageChanged {
         link: usize,
         from: Stage,
@@ -32,6 +36,8 @@ pub enum Event {
 pub enum Intervention {
     Stabilise(UniverseId),
     Separate(usize),
+    Aid(UniverseId),
+    Mediate(usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,6 +45,7 @@ pub enum ActionError {
     UnknownTarget,
     InactiveTarget,
     InsufficientEnergy,
+    CivilisationsDisabled,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +55,7 @@ pub struct Simulation {
     energy: u32,
     lost_millions: u64,
     events: VecDeque<Event>,
+    civilisations: Option<Civilisations>,
 }
 
 impl Simulation {
@@ -64,6 +72,25 @@ impl Simulation {
             energy: 90,
             lost_millions,
             events: VecDeque::new(),
+            civilisations: None,
+        }
+    }
+    /// Enable the political/economic layer while retaining the same physics.
+    pub fn with_civilisations(graph: Graph) -> Self {
+        let civic = Civilisations::new(&graph);
+        let mut sim = Self::new(graph);
+        sim.civilisations = Some(civic);
+        sim
+    }
+    pub fn civilisations(&self) -> Option<&Civilisations> {
+        self.civilisations.as_ref()
+    }
+    fn close_inactive_treaties(&mut self) {
+        if let Some(c) = &mut self.civilisations {
+            let events = c.close_inactive(&self.graph);
+            for e in events {
+                self.log(Event::Civil(e));
+            }
         }
     }
     pub fn graph(&self) -> &Graph {
@@ -100,6 +127,49 @@ impl Simulation {
     /// Atomic checks before mutation; a rejected intervention leaves the entire state unchanged.
     pub fn intervene(&mut self, action: Intervention) -> Result<(), ActionError> {
         let event = match action {
+            Intervention::Aid(id) => {
+                let c = self
+                    .civilisations
+                    .as_mut()
+                    .ok_or(ActionError::CivilisationsDisabled)?;
+                let u = self
+                    .graph
+                    .universes
+                    .get(id)
+                    .ok_or(ActionError::UnknownTarget)?;
+                if u.collapsed {
+                    return Err(ActionError::InactiveTarget);
+                }
+                if self.energy < AID_COST {
+                    return Err(ActionError::InsufficientEnergy);
+                }
+                let event = c.aid(id).ok_or(ActionError::InactiveTarget)?;
+                self.energy -= AID_COST;
+                Event::Civil(event)
+            }
+            Intervention::Mediate(idx) => {
+                let c = self
+                    .civilisations
+                    .as_mut()
+                    .ok_or(ActionError::CivilisationsDisabled)?;
+                let l = self
+                    .graph
+                    .links
+                    .get(idx)
+                    .ok_or(ActionError::UnknownTarget)?;
+                if l.separated
+                    || self.graph.universes[l.a].collapsed
+                    || self.graph.universes[l.b].collapsed
+                {
+                    return Err(ActionError::InactiveTarget);
+                }
+                if self.energy < MEDIATE_COST {
+                    return Err(ActionError::InsufficientEnergy);
+                }
+                let event = c.mediate(idx).ok_or(ActionError::InactiveTarget)?;
+                self.energy -= MEDIATE_COST;
+                Event::Civil(event)
+            }
             Intervention::Stabilise(id) => {
                 let u = self
                     .graph
@@ -139,6 +209,7 @@ impl Simulation {
             }
         };
         self.log(event);
+        self.close_inactive_treaties();
         Ok(())
     }
 
@@ -152,6 +223,12 @@ impl Simulation {
         for u in &mut self.graph.universes {
             if !u.collapsed {
                 u.phase = (u.phase + u.drift).rem_euclid(1000);
+            }
+        }
+        if let Some(c) = &mut self.civilisations {
+            let events = c.step(&mut self.graph, self.tick);
+            for e in events {
+                self.log(Event::Civil(e));
             }
         }
         let n = self.graph.universes.len();
@@ -198,6 +275,7 @@ impl Simulation {
             }
         }
         self.resolve_cascades();
+        self.close_inactive_treaties();
     }
 
     /// Each frontier collapses simultaneously. Each severed edge shocks a still-live

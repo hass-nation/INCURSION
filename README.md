@@ -2,7 +2,7 @@
 
 **Every reality has a fault line.** An original strategy simulation about an interdimensional authority trying to keep interconnected realities alive.
 
-Milestone 1 is a seeded simulation engine and a playable 2D Bevy command map. Universes drift out of alignment, shared links accumulate pressure, and a dying universe can send destructive shocks through its neighbours. Limited energy forces you to choose which connections to sever and which realities to stabilise.
+INCURSION 0.2 adds autonomous civilisations to the seeded simulation engine and 2D Bevy command map. Universes drift out of alignment, shared links accumulate pressure, and a dying universe can send destructive shocks through its neighbours. Limited energy forces you to choose which connections to sever and which realities to stabilise.
 
 ## Run
 
@@ -11,6 +11,8 @@ Install stable Rust using [rustup](https://rustup.rs/). The headless simulator n
 ```sh
 cargo run --bin incursion-cli -- 42 100 observe
 cargo run --bin incursion-cli -- 42 100 defend
+cargo run --bin incursion-cli -- 42 100 civilisations
+cargo run --bin incursion-cli -- 42 100 council
 cargo test
 ```
 
@@ -20,7 +22,7 @@ For the desktop client, install the platform dependencies described in the [Bevy
 cargo run --release --features client --bin incursion
 ```
 
-The campaign starts paused. The map shows interconnected realities (diamonds), live coupling (lines), and a command panel with the selected reality, connection, and latest event.
+The desktop campaign starts paused with autonomous civilisations enabled. Headless `observe` and `defend` retain the original physics-only rules; `civilisations` enables self-governing factions, while `council` combines them with the forecasting intervention policy. The map shows interconnected realities (diamonds), live coupling (lines), and a command panel with the selected reality, connection, and latest event.
 
 | Key | Action |
 |---|---|
@@ -30,12 +32,16 @@ The campaign starts paused. The map shows interconnected realities (diamonds), l
 | Tab | Cycle selected reality's incident connections |
 | S | Stabilise selected reality: +220 stability, costs 28 energy |
 | D | Separate a non-quiet connection permanently; costs 60 energy |
+| A | Deliver supplies and cohesion aid (20 energy) |
+| M | Mediate selected connection (+35 trust, 15 energy) |
+| F | Toggle between physical and civilisation telemetry |
 | R | Restart the same seeded campaign |
 
 Blue/green realities are healthy; redder ones are unstable; grey ones are collapsed. Orange/red connections indicate high pressure; gold highlights the selected connection. The prototype is a survival sandbox rather than a completed campaign.
 
 ## Code map
 
+- `src/civilisation.rs`: autonomous economies, doctrines, treaties, trade, repairs and evacuation.
 - `src/model.rs`: validated, canonical weighted graph and stage model.
 - `src/generation.rs`: SplitMix64 procedural generation and connected topology.
 - `src/simulation.rs`: tick, interventions, event stream and collapse propagation.
@@ -48,4 +54,14 @@ No third-party fictional universes or characters are used. Bevy is an optional d
 
 ## Milestone boundary
 
-No persistence, diplomacy, research tree, audio, online services or 3D assets yet. The map uses generated abstract markers. Future work should add replay serialization, balancing across many seeds, and a longer strategy campaign.
+No persistence, multi-faction elections, research tree, military simulation, audio, online services or 3D assets yet. Diplomacy is bilateral, and each universe has one representative civilisation. Economic units and balance parameters are fictional gameplay abstractions. The map uses generated abstract markers. Future work should add replay serialization, balancing across many seeds, and a longer strategy campaign.
+
+## Autonomous civilisations
+
+- **Custodians** prioritise dimensional repairs and cooperate readily.
+- **Mercantile governments** generate more supplies, favour trade and tolerate greater physical instability.
+- **Isolationists** require substantially more diplomatic trust before cooperating.
+- Accords enable paid cross-reality supply shipments, jointly funded repairs, and emergency evacuation to safer neighbours. Physical separation and collapse immediately close diplomatic routes.
+- Migration consumes the source civilisation's credits and reserves finite destination capacity. Population moved is not population created; a refugee can later be lost if the destination collapses.
+
+See [civilisation rules](docs/civilisations.md) for formulas, ordering and limits.

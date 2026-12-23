@@ -35,7 +35,26 @@ fn defend(sim: &mut Simulation) {
                 .filter(|u| !u.collapsed && u.stability < 800)
                 .map(|u| Intervention::Stabilise(u.id)),
         );
-    for action in candidates {
+    let civic_candidates = sim.civilisations().into_iter().flat_map(|c| {
+        c.societies()
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| {
+                !sim.graph().universes()[*i].collapsed && (s.supplies < 100 || s.cohesion < 400)
+            })
+            .map(|(i, _)| Intervention::Aid(i))
+            .chain(
+                c.diplomacy()
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, d)| {
+                        sim.graph().links()[*i].pressure >= 300
+                            && d.relation != incursion::Relation::Accord
+                    })
+                    .map(|(i, _)| Intervention::Mediate(i)),
+            )
+    });
+    for action in candidates.chain(civic_candidates) {
         let mut trial = sim.clone();
         if trial.intervene(action.clone()).is_ok() {
             let score = forecast(&trial);
@@ -53,21 +72,26 @@ fn defend(sim: &mut Simulation) {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help") || args.len() > 3 {
-        println!("incursion-cli [seed] [ticks] [observe|defend]");
+        println!("incursion-cli [seed] [ticks] [observe|defend|civilisations|council]");
         return Ok(());
     }
     let seed = args.first().map(|a| a.parse()).transpose()?.unwrap_or(42);
     let ticks: u64 = args.get(1).map(|a| a.parse()).transpose()?.unwrap_or(100);
-    let defensive = match args.get(2).map(String::as_str).unwrap_or("observe") {
-        "observe" => false,
-        "defend" => true,
-        _ => return Err("expected observe or defend".into()),
+    let mode = args.get(2).map(String::as_str).unwrap_or("observe");
+    let (defensive, civic) = match mode {
+        "observe" => (false, false),
+        "defend" => (true, false),
+        "civilisations" => (false, true),
+        "council" => (true, true),
+        _ => return Err("expected observe, defend, civilisations or council".into()),
     };
-    let mut sim = Simulation::new(generate(seed, 16)?);
-    println!(
-        "INCURSION | seed {seed} | mode {}",
-        if defensive { "defend" } else { "observe" }
-    );
+    let graph = generate(seed, 16)?;
+    let mut sim = if civic {
+        Simulation::with_civilisations(graph)
+    } else {
+        Simulation::new(graph)
+    };
+    println!("INCURSION | seed {seed} | mode {mode}");
     for _ in 0..ticks {
         if sim.living() == 0 {
             break;
@@ -99,6 +123,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             u.stability,
             if u.collapsed { "COLLAPSED" } else { "LIVE" }
         );
+    }
+    if let Some(c) = sim.civilisations() {
+        let repairs: u64 = c.societies().iter().map(|s| s.repairs).sum();
+        let treaties = c
+            .diplomacy()
+            .iter()
+            .filter(|d| d.relation == incursion::Relation::Accord)
+            .count();
+        let joint: u64 = c.diplomacy().iter().map(|d| d.joint_repairs).sum();
+        println!("Civilisations: {repairs} local repairs | {joint} joint repairs | {treaties} active accords | {} migrated million | {} supplies traded", c.total_migrated(), c.total_traded());
     }
     Ok(())
 }

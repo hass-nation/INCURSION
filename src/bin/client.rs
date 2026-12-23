@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
-use incursion::{generate, Intervention, Simulation, Stage};
+use incursion::{generate, CivilEvent, Intervention, Simulation, Stage};
 
 const SEED: u64 = 42;
 const COUNT: usize = 16;
@@ -13,17 +13,21 @@ struct Session {
     running: bool,
     timer: Timer,
     message: String,
+    civic_view: bool,
 }
 
 impl Session {
     fn new() -> Self {
         Self {
-            sim: Simulation::new(generate(SEED, COUNT).expect("valid campaign settings")),
+            sim: Simulation::with_civilisations(
+                generate(SEED, COUNT).expect("valid campaign settings"),
+            ),
             selected: 0,
             edge_cursor: 0,
             running: false,
             timer: Timer::from_seconds(0.55, TimerMode::Repeating),
             message: "Campaign ready. Press Space to run.".into(),
+            civic_view: false,
         }
     }
     fn target_link(&self) -> usize {
@@ -125,7 +129,7 @@ fn setup(mut commands: Commands, session: Res<Session>) {
         Transform::from_xyz(435.0, 15.0, 3.0),
     ));
     commands.spawn((
-        Text2d::new("Space  Run/Pause     N  Single tick     Left/Right  Reality     Tab  Link\nS  Stabilise (28)     D  Separate (60)     R  Restart seeded campaign"),
+        Text2d::new("Space  Run/Pause     N  Single tick     Left/Right  Reality     Tab  Link\nS  Stabilise (28)     D  Separate (60)     A  Aid (20)     M  Mediate (15)\nF  Civilisation/physics view     R  Restart"),
         TextFont { font_size: 17.0, ..default() },
         TextColor(Color::srgb(0.69, 0.83, 0.9)),
         Transform::from_xyz(-205.0, -344.0, 3.0),
@@ -157,7 +161,14 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
             .len();
         session.edge_cursor = (session.edge_cursor + 1) % len;
     }
-    let action = if keys.just_pressed(KeyCode::KeyS) {
+    if keys.just_pressed(KeyCode::KeyF) {
+        session.civic_view = !session.civic_view;
+    }
+    let action = if keys.just_pressed(KeyCode::KeyA) {
+        Some(Intervention::Aid(session.selected))
+    } else if keys.just_pressed(KeyCode::KeyM) {
+        Some(Intervention::Mediate(session.target_link()))
+    } else if keys.just_pressed(KeyCode::KeyS) {
         Some(Intervention::Stabilise(session.selected))
     } else if keys.just_pressed(KeyCode::KeyD) {
         Some(Intervention::Separate(session.target_link()))
@@ -258,9 +269,46 @@ fn redraw(
             incursion::Event::StageChanged { link, to, .. } => format!("Link {link}: {to:?}"),
             incursion::Event::Stabilised { universe } => format!("Reality {universe} stabilised"),
             incursion::Event::Separated { link } => format!("Link {link} separated"),
+            incursion::Event::Civil(e) => match e {
+                CivilEvent::Shortage { universe, missing } => {
+                    format!("{universe}: shortage {missing}")
+                }
+                CivilEvent::LocalRepair { universe, restored } => {
+                    format!("{universe}: repair +{restored}")
+                }
+                CivilEvent::RelationChanged { link, relation } => {
+                    format!("Link {link}: {relation:?}")
+                }
+                CivilEvent::Trade {
+                    from, to, supplies, ..
+                } => format!("Trade {from}->{to}: {supplies}"),
+                CivilEvent::JointRepair { link, reduced } => {
+                    format!("Joint repair {link}: -{reduced}")
+                }
+                CivilEvent::Evacuation { from, to, millions } => {
+                    format!("{from}->{to}: {millions}M moved")
+                }
+                CivilEvent::Aid { universe, supplies } => format!("Aid {universe}: +{supplies}"),
+                CivilEvent::Mediation { link, trust } => format!("Link {link}: trust {trust}"),
+            },
         })
         .unwrap_or_else(|| "No events recorded".into());
     for mut text in &mut hud {
+        if session.civic_view {
+            let c = session.sim.civilisations().expect("civic mode");
+            let society = &c.societies()[session.selected];
+            let diplomacy = &c.diplomacy()[edge_idx];
+            **text = format!(
+                "CIVILISATION TELEMETRY\n\n{status} / TICK {:04}\nEnergy: {} / 150\nAll migrations: {} million\nTotal supplies traded: {}\n\n{} / {:?}\nSupplies: {} / 5000\nCredits: {} / 5000\nCohesion: {} / 1000\nPopulation: {} / {}M\nEvacuated: {}M\nReceived: {}M\nLocal repairs: {}\nShortages: {}\n\nLINK {} <-> {}\n{:?} | Trust: {}\nSupplies traded: {}\nMigrated: {}M\nJoint repairs: {}\n\nLATEST EVENT\n{}\n{}",
+                session.sim.tick(), session.sim.energy(), c.total_migrated(), c.total_traded(),
+                u.name, society.doctrine, society.supplies, society.credits, society.cohesion,
+                u.population_millions, society.capacity_millions, society.evacuated_millions,
+                society.received_millions, society.repairs, society.shortages,
+                l.a, l.b, diplomacy.relation, diplomacy.trust, diplomacy.traded, diplomacy.migrated,
+                diplomacy.joint_repairs, latest, session.message
+            );
+            continue;
+        }
         **text = format!(
             "COMMAND TELEMETRY\n\n{} / TICK {:04}\nEnergy: {} / 150\nRealities: {} / {}\nIncursions: {}\nLost: {} million\n\nSELECTED REALITY\n{}\nStability: {} / 1000\nPhase: {}  Drift: {:+}\nPopulation: {} million\n{}\n\nSELECTED CONNECTION\n{} <-> {}\nCoupling: {} / 1000\nPressure: {} / 1000\n{}\n\nLATEST EVENT\n{}\n\n{}",
             status, session.sim.tick(), session.sim.energy(), session.sim.living(), COUNT,
