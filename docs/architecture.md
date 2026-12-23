@@ -44,3 +44,7 @@ The optional defend policy evaluates doing nothing and every eligible separation
 ## Optional military strategy (0.6)
 
 The warfare layer owns territorial control, fleet and treasury ledgers independent of civic population. It resolves arrivals and military strategy before the physical pressure/damage pass and synchronises lineage identities after branching, mergers and collapses. It is disabled in earlier campaign modes. See [warfare](warfare.md) for precise mechanics and ordering.
+
+## Narrative director (0.7)
+
+Scenario setup changes only the generated starting graph. The optional director schedules chapter objectives and crisis windows, adds pressure bias before physical resolution, and observes accepted commands and terminal outcomes. It has bounded histories and no external randomness. Narrative state is included in event-sourced saves and cloned intelligence forecasts. See [story](story.md).

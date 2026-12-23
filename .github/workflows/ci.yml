@@ -30,6 +30,13 @@ jobs:
       - run: cargo run --locked --no-default-features --bin incursion-cli -- resume /tmp/incursion-war.save 30 auto
       - run: cargo run --locked --no-default-features --bin incursion-cli -- replay /tmp/incursion-war.save 15
       - run: cargo run --locked --no-default-features --bin incursion-cli -- inspect /tmp/incursion-war.save 0
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- story academy 42 16 story 10 /tmp/incursion-academy.save auto
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- story fracture 42 16 standard 12 /tmp/incursion-story.save observe
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- order /tmp/incursion-story.save crisis 0 protect
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- resume /tmp/incursion-story.save 138 auto
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- replay /tmp/incursion-story.save 12
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- story exodus 42 16 story 150 /tmp/incursion-exodus.save auto
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- story cold-war 42 16 standard 150 /tmp/incursion-coldwar.save auto
   client:
     runs-on: ubuntu-latest
     steps:

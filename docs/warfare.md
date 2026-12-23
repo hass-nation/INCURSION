@@ -114,7 +114,7 @@ actions during replay. No wall clock or mutable global RNG is part of state.
 
 ## How to play
 
-The default desktop campaign includes warfare. Press F until the War Room:
+The default desktop Fracture campaign includes warfare. Press F until the War Room:
 cyan Authority, coral Compact, violet Assembly, grey archived worlds.
 Small coloured fleet markers progress along their links using simulation
 ticks. Left/right select realities; Tab selects an incident link.
@@ -143,7 +143,7 @@ Existing eight CLI modes and `record` remain non-warfare.
 
 Ruleset 6 adds a warfare on/off field and recruit/deploy/diplomacy commands.
 Version-5 saves load with warfare disabled, verify their original full-state
-fingerprint and upgrade when next saved. Version 6 saves include fleet,
+fingerprint and upgrade when next saved. Version 6 saves (and their 0.7 successor) include fleet,
 ownership, treasury and diplomacy state in the reconstructed fingerprint.
 
 Graph size remains bounded at 256 identities, at most one active departure

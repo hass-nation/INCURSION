@@ -1,8 +1,9 @@
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
 use incursion::{
-    Campaign, CivilEvent, Difficulty, ExpeditionOutcome, Fate, IntelReport, Intervention,
-    ResearchEvent, Simulation, Stage, Stance, Technology, TimelineEvent, AUTHORITY,
+    Campaign, CivilEvent, CrisisChoice, Difficulty, ExpeditionOutcome, Fate, Goal, IntelReport,
+    Intervention, Lesson, ResearchEvent, Scenario, Simulation, Stage, Stance, Technology,
+    TimelineEvent, AUTHORITY,
 };
 
 const SEED: u64 = 42;
@@ -25,8 +26,14 @@ struct Session {
 impl Session {
     fn new() -> Self {
         Self {
-            campaign: Campaign::with_mode(SEED, COUNT, Difficulty::Standard, true)
-                .expect("valid campaign settings"),
+            campaign: Campaign::with_scenario(
+                SEED,
+                COUNT,
+                Difficulty::Standard,
+                true,
+                Scenario::Fracture,
+            )
+            .expect("valid campaign settings"),
             replay: None,
             revision: 0,
             selected: 0,
@@ -34,7 +41,7 @@ impl Session {
             running: false,
             timer: Timer::from_seconds(0.55, TimerMode::Repeating),
             message: "Campaign ready. Press Space to run.".into(),
-            view: 0,
+            view: 7,
             tech_cursor: 0,
         }
     }
@@ -219,20 +226,21 @@ fn setup(mut commands: Commands) {
         Transform::from_xyz(435.0, 15.0, 3.0),
     ));
     commands.spawn((
-        Text2d::new("Space  Play/Pause   N  Tick   Left/Right  Reality   Tab  Link   F  View\nS  Stabilise (28)   D  Separate (60)   A  Aid (20)   M  Mediate (15)\nQ/E  Tech   P  Prioritise   U  Auto   G  Grant (24)   X  Survey (30)\nB  Branch (45)   J  Merge (50)   H  Purge (35)   R  Restart\nF5 Save   F9 Load   [ / ] Replay   Esc Live   Y Difficulty   T Warfare (new game)\nC Recruit   V Deploy half   1 Peace   2 Alliance   3 War (selected owner)"),
+        Text2d::new("Space  Play/Pause   N  Tick   Left/Right  Reality   Tab  Link   F  View\nS  Stabilise (28)   D  Separate (60)   A  Aid (20)   M  Mediate (15)\nQ/E  Tech   P  Prioritise   U  Auto   G  Grant (24)   X  Survey (30)\nB  Branch (45)   J  Merge (50)   H  Purge (35)   R  Restart\nF5 Save   F9 Load   [ / ] Replay   Esc Live   Y Difficulty   T Warfare (new game)\nC Recruit   V Deploy half   1 Peace   2 Alliance   3 War\nO Scenario (new game)   I Focus   L Protect   K Exploit"),
         TextFont { font_size: 13.0, ..default() },
         TextColor(Color::srgb(0.69, 0.83, 0.9)),
-        Transform::from_xyz(-205.0, -344.0, 3.0),
+        Transform::from_xyz(-205.0, -337.0, 3.0),
     ));
 }
 
 fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
     if keys.just_pressed(KeyCode::KeyR) {
-        let campaign = Campaign::with_mode(
+        let campaign = Campaign::with_scenario(
             session.campaign.seed(),
             session.campaign.original_count(),
             session.campaign.difficulty(),
             session.campaign.warfare_enabled(),
+            session.campaign.scenario(),
         )
         .expect("valid settings");
         let revision = session.revision.wrapping_add(1);
@@ -267,11 +275,12 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
         && session.campaign.simulation().tick() == 0
         && session.campaign.decisions().is_empty()
     {
-        session.campaign = Campaign::with_mode(
+        session.campaign = Campaign::with_scenario(
             session.campaign.seed(),
             session.campaign.original_count(),
             session.campaign.difficulty().next(),
             session.campaign.warfare_enabled(),
+            session.campaign.scenario(),
         )
         .expect("valid settings");
         session.message = format!("Difficulty: {}", session.campaign.difficulty().name());
@@ -284,16 +293,47 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
         && session.campaign.decisions().is_empty()
     {
         let enabled = !session.campaign.warfare_enabled();
-        session.campaign = Campaign::with_mode(
+        if !session.campaign.scenario().valid_mode(enabled) {
+            session.message = "Scenario requires its current warfare mode.".into();
+            return;
+        }
+        session.campaign = Campaign::with_scenario(
             session.campaign.seed(),
             session.campaign.original_count(),
             session.campaign.difficulty(),
             enabled,
+            session.campaign.scenario(),
         )
         .expect("valid settings");
         session.running = false;
         session.revision = session.revision.wrapping_add(1);
         session.message = format!("Warfare: {}", if enabled { "enabled" } else { "disabled" });
+    }
+    if keys.just_pressed(KeyCode::KeyO)
+        && session.replay.is_none()
+        && session.campaign.simulation().tick() == 0
+        && session.campaign.decisions().is_empty()
+    {
+        let scenario = session.campaign.scenario().next();
+        let warfare = match scenario {
+            Scenario::Academy => false,
+            Scenario::ColdWar => true,
+            _ => session.campaign.warfare_enabled(),
+        };
+        session.campaign = Campaign::with_scenario(
+            session.campaign.seed(),
+            session.campaign.original_count(),
+            session.campaign.difficulty(),
+            warfare,
+            scenario,
+        )
+        .expect("valid scenario");
+        session.running = false;
+        session.revision = session.revision.wrapping_add(1);
+        session.selected = 0;
+        session.edge_cursor = 0;
+        session.view = 7;
+        session.message = format!("Scenario: {}", scenario.name());
     }
     if keys.just_pressed(KeyCode::Escape) && session.replay.take().is_some() {
         session.revision = session.revision.wrapping_add(1);
@@ -342,7 +382,7 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
         session.edge_cursor = (session.edge_cursor + 1) % len;
     }
     if keys.just_pressed(KeyCode::KeyF) {
-        session.view = (session.view + 1) % 7;
+        session.view = (session.view + 1) % 8;
     }
     if keys.just_pressed(KeyCode::KeyQ) {
         session.tech_cursor =
@@ -351,10 +391,52 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
     if keys.just_pressed(KeyCode::KeyE) {
         session.tech_cursor = (session.tech_cursor + 1) % Technology::ALL.len();
     }
+    if keys.just_pressed(KeyCode::KeyI) {
+        let focus = session.sim().story().and_then(|s| {
+            let mission = s.active_mission().and_then(|m| match m.goal {
+                Goal::Lesson(Lesson::Stabilise(id) | Lesson::Fund(id))
+                | Goal::Restore { world: id, .. } => Some((id, None)),
+                Goal::Lesson(Lesson::Mediate(link)) | Goal::Relieve { link, .. } => {
+                    Some((session.sim().graph().links()[link].a, Some(link)))
+                }
+                _ => None,
+            });
+            s.pending_crisis()
+                .map(|c| (c.world, Some(c.link)))
+                .or(mission)
+        });
+        if let Some((id, link)) = focus {
+            let cursor = link
+                .and_then(|link| {
+                    session
+                        .sim()
+                        .graph()
+                        .incident_links(id)
+                        .unwrap()
+                        .iter()
+                        .position(|&i| i == link)
+                })
+                .unwrap_or(0);
+            session.selected = id;
+            session.edge_cursor = cursor;
+            session.view = 7;
+        }
+    }
     if session.replay.is_some() {
         return;
     }
-    let action = if keys.just_pressed(KeyCode::KeyC) {
+    let action = if keys.just_pressed(KeyCode::KeyL) || keys.just_pressed(KeyCode::KeyK) {
+        let choice = if keys.just_pressed(KeyCode::KeyL) {
+            CrisisChoice::Protect
+        } else {
+            CrisisChoice::Exploit
+        };
+        session
+            .sim()
+            .story()
+            .and_then(|s| s.pending_crisis())
+            .map(|c| Intervention::ResolveCrisis(c.id, choice))
+    } else if keys.just_pressed(KeyCode::KeyC) {
         Some(Intervention::Recruit(session.selected))
     } else if keys.just_pressed(KeyCode::KeyV) {
         let units = session
@@ -499,6 +581,15 @@ fn redraw(
                 };
             }
         }
+        if session.view == 7
+            && session
+                .sim()
+                .story()
+                .and_then(|s| s.pending_crisis())
+                .is_some_and(|c| c.world == node.0)
+        {
+            sprite.color = Color::srgb(1.0, 0.24, 0.6);
+        }
         if session.view == 5 && ancestry.contains(&node.0) {
             sprite.color = Color::srgb(0.65, 0.45, 1.0);
         }
@@ -565,6 +656,7 @@ fn redraw(
         .events()
         .back()
         .map(|e| match e {
+            incursion::Event::Story(e) => format!("{e:?}"),
             incursion::Event::War(e) => match e {
                 incursion::WarEvent::Battle {
                     universe, winner, ..
@@ -659,6 +751,34 @@ fn redraw(
         })
         .unwrap_or_else(|| "No events recorded".into());
     for mut text in &mut hud {
+        if session.view == 7 {
+            if let Some(s) = session.sim().story() {
+                let mission = s
+                    .active_mission()
+                    .map(|m| {
+                        format!(
+                            "#{} {}\n{}\n{} / Due {} / I focus",
+                            m.id,
+                            s.scenario().chapter(m.id),
+                            m.goal,
+                            m.goal.progress(session.sim()),
+                            m.deadline
+                        )
+                    })
+                    .unwrap_or_else(|| "No active mission".into());
+                let crisis=s.pending_crisis().map(|c|{let (relief,repair,surge,harm)=c.kind.effects();format!("{}\nReality #{} / link #{} / due {}\nL Protect: {} energy\nP -{} / Stability +{}\nK Exploit: +20 energy\nP +{} / Stability -{}",c.kind.name(),c.world,c.link,c.deadline,c.kind.cost(),relief,repair,surge,harm)}).unwrap_or_else(||"No pending crisis".into());
+                let history = s
+                    .missions()
+                    .iter()
+                    .map(|m| format!("#{} {:?}", m.id, m.state))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                **text=format!("CAMPAIGN / {}\n\n{status} / TICK {} / ENERGY {}\n\nOBJECTIVE / {}/4\n{}\n\nCRISIS\n{}\n\nSolidarity: {:+}\nEnding: {:?}\n\n{}\n\n{}",s.scenario().name(),session.sim().tick(),session.sim().energy(),s.completed(),mission,crisis,s.solidarity(),s.ending(),history,session.message);
+            } else {
+                **text=format!("CAMPAIGN / SANDBOX\n\n{status} / TICK {}\nNo narrative in this mode.\nO cycles scenarios at tick zero.\n{}",session.sim().tick(),session.message);
+            }
+            continue;
+        }
         if session.view == 6 {
             if let Some(w) = session.sim().warfare() {
                 let mut summary = String::new();

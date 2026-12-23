@@ -6,6 +6,7 @@ mod model;
 mod persistence;
 mod research;
 mod simulation;
+mod story;
 mod timeline;
 mod warfare;
 
@@ -16,5 +17,6 @@ pub use model::*;
 pub use persistence::*;
 pub use research::*;
 pub use simulation::*;
+pub use story::*;
 pub use timeline::*;
 pub use warfare::*;

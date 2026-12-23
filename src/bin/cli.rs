@@ -1,5 +1,6 @@
 use incursion::{
-    generate, Campaign, Difficulty, IntelReport, Intervention, Simulation, Stage, Stance, AUTHORITY,
+    generate, Campaign, CrisisChoice, Difficulty, Goal, IntelReport, Intervention, Lesson,
+    Scenario, Simulation, Stage, Stance, AUTHORITY,
 };
 
 fn forecast(sim: &Simulation) -> i64 {
@@ -25,7 +26,10 @@ fn forecast(sim: &Simulation) -> i64 {
         let strategic = future.warfare().map_or(0, |w| {
             w.controlled(AUTHORITY) as i64 * 500 + w.strength(AUTHORITY) as i64 * 3
         });
-        return strategic + survivors * 100 + stability / living * 20
+        let story = future.story().map_or(0, |s| {
+            s.completed() as i64 * 3500 + i64::from(s.solidarity()) * 500
+        });
+        return story + strategic + survivors * 100 + stability / living * 20
             - i64::from(t.entropy()) * 100
             - t.critical_links(future.graph()) as i64 * 2000
             + i64::from(future.energy()) * 40
@@ -39,6 +43,17 @@ fn forecast(sim: &Simulation) -> i64 {
 }
 
 fn choose_action(sim: &Simulation) -> Option<Intervention> {
+    if let Some(m) = sim.story().and_then(|s| s.active_mission()) {
+        if let Goal::Lesson(lesson) = m.goal {
+            let action = match lesson {
+                Lesson::Stabilise(i) => Some(Intervention::Stabilise(i)),
+                Lesson::Mediate(i) => Some(Intervention::Mediate(i)),
+                Lesson::Fund(i) => Some(Intervention::FundResearch(i)),
+                Lesson::Advance(_) => None,
+            };
+            return action.filter(|a| sim.clone().intervene(a.clone()).is_ok());
+        }
+    }
     let mut best = forecast(sim);
     let mut choice = None;
     let candidates = sim
@@ -161,11 +176,22 @@ fn choose_action(sim: &Simulation) -> Option<Intervention> {
             }
         }
     }
+    let story_candidates = sim
+        .story()
+        .and_then(|s| s.pending_crisis())
+        .into_iter()
+        .flat_map(|c| {
+            [
+                Intervention::ResolveCrisis(c.id, CrisisChoice::Protect),
+                Intervention::ResolveCrisis(c.id, CrisisChoice::Exploit),
+            ]
+        });
     for action in candidates
         .chain(civic_candidates)
         .chain(research_candidates)
         .chain(timeline_candidates)
         .chain(war_candidates)
+        .chain(story_candidates)
     {
         let mut trial = sim.clone();
         if trial.intervene(action.clone()).is_ok() {
@@ -189,7 +215,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if matches!(
         args.first().map(String::as_str),
-        Some("record" | "record-war" | "resume" | "replay" | "inspect" | "order")
+        Some("record" | "record-war" | "story" | "resume" | "replay" | "inspect" | "order")
     ) {
         return campaign_command(&args);
     }
@@ -197,7 +223,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!(
             "incursion-cli [seed] [ticks] [observe|defend|civilisations|council|frontier|director|timeline|campaign|warfare|warfront]"
         );
-        println!("record / record-war <seed> <count> <difficulty> <ticks> <file> [auto|observe]\nresume <file> <ticks> [auto|observe]\nreplay <file> <tick>\ninspect <file> [universe-id]\norder <file> recruit <world> | deploy <world> <link> <units> | diplomacy <faction> <peace|alliance|war>");
+        println!("story <scenario> <seed> <count> <difficulty> <ticks> <file> [auto|observe]\nrecord / record-war <seed> <count> <difficulty> <ticks> <file> [auto|observe]\nresume <file> <ticks> [auto|observe]\nreplay <file> <tick>\ninspect <file> [universe-id]\norder <file> recruit <world> | deploy <world> <link> <units> | diplomacy <faction> <peace|alliance|war> | crisis <id> <protect|exploit> | stabilise <world> | mediate <link> | fund <world>");
         return Ok(());
     }
     let seed = args.first().map(|a| a.parse()).transpose()?.unwrap_or(42);
@@ -353,6 +379,38 @@ fn war_report(sim: &Simulation) {
         }
     }
 }
+fn story_report(sim: &Simulation) {
+    if let Some(s) = sim.story() {
+        println!(
+            "Scenario: {} | {} | solidarity {} | missions {}/4 | ending {:?}",
+            s.scenario().name(),
+            s.scenario().briefing(),
+            s.solidarity(),
+            s.completed(),
+            s.ending()
+        );
+        if let Some(ending) = s.ending() {
+            println!("{}", ending.epilogue());
+        }
+        for m in s.missions() {
+            println!(
+                "Mission #{}: {} — {} | due {} | {:?}",
+                m.id,
+                s.scenario().chapter(m.id),
+                m.goal,
+                m.deadline,
+                m.state
+            );
+        }
+        for c in s.crises() {
+            println!("Crisis #{}: {} | reality #{} / link #{} | due {} | {:?} | protect {} energy / exploit +20",c.id,c.kind.name(),c.world,c.link,c.deadline,c.state,c.kind.cost());
+            if c.state == incursion::CrisisState::Pending {
+                let (relief, repair, surge, harm) = c.kind.effects();
+                println!("  {} Protect: -{relief} pressure, +{repair} stability; exploit: +{surge} pressure, -{harm} stability.",c.kind.dilemma());
+            }
+        }
+    }
+}
 fn report(sim: &Simulation) {
     let r = IntelReport::forecast(sim, 8);
     println!("Tick {} | living {} | energy {} | lost {}M | forecast through tick {}: +{}M lost, entropy {:?}",
@@ -365,9 +423,23 @@ fn report(sim: &Simulation) {
             risk.id,risk.stability,risk.minimum_stability,risk.max_pressure,risk.critical_links,risk.collapse_tick);
     }
     war_report(sim);
+    story_report(sim);
 }
 fn campaign_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     match (args[0].as_str(), args.len()) {
+        ("story", 7 | 8) => {
+            let scenario: Scenario = args[1].parse()?;
+            let mut c = Campaign::with_scenario(
+                args[2].parse()?,
+                args[3].parse()?,
+                args[4].parse()?,
+                scenario == Scenario::ColdWar,
+                scenario,
+            )?;
+            advance_campaign(&mut c, args[5].parse()?, args.get(7))?;
+            c.save(&args[6])?;
+            report(c.simulation());
+        }
         ("record" | "record-war", 6 | 7) => {
             let mut c = Campaign::with_mode(
                 args[1].parse()?,
@@ -387,6 +459,10 @@ fn campaign_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         ("order", 4 | 5 | 6) => {
             let action = match (args[2].as_str(), args.len()) {
                 ("recruit", 4) => Intervention::Recruit(args[3].parse()?),
+                ("stabilise", 4) => Intervention::Stabilise(args[3].parse()?),
+                ("mediate", 4) => Intervention::Mediate(args[3].parse()?),
+                ("fund", 4) => Intervention::FundResearch(args[3].parse()?),
+                ("crisis", 5) => Intervention::ResolveCrisis(args[3].parse()?, args[4].parse()?),
                 ("deploy", 6) => {
                     Intervention::Deploy(args[3].parse()?, args[4].parse()?, args[5].parse()?)
                 }
