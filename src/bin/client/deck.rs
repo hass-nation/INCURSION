@@ -7,6 +7,7 @@ use bevy::{
     sprite::Anchor,
 };
 use incursion::presentation::{pick_map, MapHit, MapNavigation, Point, Rect, MAP_RECT};
+use incursion::save_store::{SaveStore, Slot, SlotState};
 use incursion::{Campaign, Difficulty, MissionState, Scenario};
 
 pub const WIDTH: f32 = 1280.;
@@ -36,6 +37,11 @@ enum Action {
     Start,
     Resume,
     Load,
+    Recover,
+    Slot,
+    Speed,
+    Motion,
+    Autosave,
     Scenario(Scenario),
     Difficulty(Difficulty),
     Warfare,
@@ -65,6 +71,7 @@ pub(super) enum Dynamic {
     Message,
     MenuDetails,
     MenuError,
+    SlotDetails,
     Legend,
 }
 #[derive(Resource)]
@@ -83,12 +90,19 @@ pub struct Deck {
     pub menu_count: usize,
     pub menu_error: String,
     pub revision: u64,
+    pub store: SaveStore,
+    pub slot: Slot,
+    pub slot_detail: String,
+    pub speed: usize,
+    pub reduced_motion: bool,
+    pub autosave: bool,
     dragging: bool,
     click_guard: bool,
 }
 impl Default for Deck {
     fn default() -> Self {
-        Self {
+        let store = SaveStore::default();
+        let mut deck = Self {
             menu: true,
             nav: MapNavigation::default(),
             hovered: None,
@@ -103,12 +117,69 @@ impl Default for Deck {
             menu_count: 16,
             menu_error: String::new(),
             revision: 0,
+            store,
+            slot: Slot::One,
+            slot_detail: String::new(),
+            speed: 1,
+            reduced_motion: false,
+            autosave: false,
             dragging: false,
             click_guard: false,
-        }
+        };
+        deck.refresh_slot();
+        deck
     }
 }
 impl Deck {
+    pub fn refresh_slot(&mut self) {
+        self.slot_detail = match self.store.inspect(self.slot, false) {
+            SlotState::Empty => "Empty".into(),
+            SlotState::Invalid(_) => "Invalid primary (try previous)".into(),
+            SlotState::Valid(s) => format!(
+                "{} / {} / seed {} / tick {}",
+                s.scenario.name(),
+                s.difficulty.name(),
+                s.seed,
+                s.tick
+            ),
+        };
+        self.slot_detail
+            .push_str(match self.store.inspect(self.slot, true) {
+                SlotState::Valid(_) => " | previous available",
+                SlotState::Invalid(_) => " | previous invalid",
+                SlotState::Empty => "",
+            });
+    }
+    pub fn tick_seconds(&self) -> f32 {
+        [1.10, 0.55, 0.275][self.speed]
+    }
+    pub fn save_selected(&mut self, session: &Session) -> String {
+        if self.slot == Slot::Auto {
+            return "Auto slot is reserved; select slot 1–3.".into();
+        }
+        match self.store.save(self.slot, &session.campaign) {
+            Ok(()) => {
+                self.refresh_slot();
+                format!("Saved slot {}.", self.slot.name())
+            }
+            Err(e) => format!("Save failed: {e}"),
+        }
+    }
+    pub fn restore_selected(&mut self, s: &mut Session, backup: bool) -> Result<(), String> {
+        let campaign = self
+            .store
+            .load(self.slot, backup)
+            .map_err(|e| e.to_string())?;
+        s.replace_campaign(campaign);
+        s.message = format!(
+            "Restored slot {}{}.",
+            self.slot.name(),
+            if backup { " previous" } else { "" }
+        );
+        self.nav = MapNavigation::default();
+        Ok(())
+    }
+
     fn show(&self, screen: Screen, view: usize) -> bool {
         match screen {
             Screen::Menu => self.menu,
@@ -125,6 +196,7 @@ impl Deck {
     fn open(&mut self, s: &mut Session) {
         self.menu = true;
         self.menu_error.clear();
+        self.refresh_slot();
         s.running = false;
         self.menu_scenario = s.campaign.scenario();
         self.menu_difficulty = s.campaign.difficulty();
@@ -154,14 +226,9 @@ impl Deck {
             Err(e) => self.menu_error = format!("Campaign creation failed: {e}"),
         }
     }
-    fn load(&mut self, s: &mut Session) {
-        match Campaign::load("incursion.quicksave") {
-            Ok(c) => {
-                s.replace_campaign(c);
-                s.message = "Quicksave restored.".into();
-                self.nav = MapNavigation::default();
-                self.close();
-            }
+    fn load(&mut self, s: &mut Session, backup: bool) {
+        match self.restore_selected(s, backup) {
+            Ok(()) => self.close(),
             Err(e) => self.menu_error = format!("Could not load: {e}"),
         }
     }
@@ -619,15 +686,42 @@ pub fn setup(mut c: Commands) {
         Rect::new(562., 584., 640., 42.),
         &[
             ("Resume session", Action::Resume),
-            ("Load quicksave", Action::Load),
+            ("Load selected", Action::Load),
             ("Sound", Action::Mute),
         ],
         menu,
         6.,
     );
+    axis(
+        &mut c,
+        Rect::new(52., 528., 456., 34.),
+        &[
+            ("Speed", Action::Speed),
+            ("Motion", Action::Motion),
+            ("Autosave", Action::Autosave),
+        ],
+        menu,
+        5.,
+    );
+    axis(
+        &mut c,
+        Rect::new(562., 634., 640., 32.),
+        &[("Slot", Action::Slot), ("Load previous", Action::Recover)],
+        menu,
+        6.,
+    );
     dynamic(
         &mut c,
-        Point::new(562., 648.),
+        Point::new(562., 673.),
+        Dynamic::SlotDetails,
+        12.,
+        INK,
+        52.,
+        menu,
+    );
+    dynamic(
+        &mut c,
+        Point::new(562., 696.),
         Dynamic::MenuError,
         13.,
         DANGER,
@@ -637,7 +731,7 @@ pub fn setup(mut c: Commands) {
     text(
         &mut c,
         Point::new(52., 750.),
-        "v0.8  /  Deterministic campaigns · Original universe simulation",
+        "v0.9  /  Deterministic campaigns · Original universe simulation",
         13.,
         MUTED,
         52.,
@@ -703,7 +797,15 @@ fn activate(a: Action, d: &mut Deck, s: &mut Session) {
         }
         Action::Start => d.launch(s),
         Action::Resume => d.close(),
-        Action::Load => d.load(s),
+        Action::Load => d.load(s, false),
+        Action::Recover => d.load(s, true),
+        Action::Slot => {
+            d.slot = d.slot.next();
+            d.refresh_slot();
+        }
+        Action::Speed => d.speed = (d.speed + 1) % 3,
+        Action::Motion => d.reduced_motion = !d.reduced_motion,
+        Action::Autosave => d.autosave = !d.autosave,
         Action::Scenario(scenario) => d.choose_scenario(scenario),
         Action::Difficulty(difficulty) => d.menu_difficulty = difficulty,
         Action::Warfare => d.menu_warfare = !d.menu_warfare,
@@ -874,6 +976,24 @@ pub fn refresh(
     }
     for (label, mut t) in &mut captions {
         match label.0 {
+            Action::Slot => **t = format!("Slot {}", d.slot.name()),
+            Action::Speed => **t = format!("Speed {}", ["0.5×", "1×", "2×"][d.speed]),
+            Action::Motion => {
+                **t = if d.reduced_motion {
+                    "Motion low".into()
+                } else {
+                    "Motion full".into()
+                }
+            }
+            Action::Autosave => {
+                **t = if d.autosave {
+                    "Autosave on".into()
+                } else {
+                    "Autosave off".into()
+                }
+            }
+            Action::Key(KeyCode::F5) => **t = format!("Save {}", d.slot.name()),
+            Action::Key(KeyCode::F9) => **t = format!("Load {}", d.slot.name()),
             Action::Mute => {
                 **t = if !cfg!(feature = "client-audio") {
                     "No audio".into()
@@ -974,6 +1094,7 @@ pub fn refresh(
                     if d.menu_warfare { "ON" } else { "OFF" }
                 )
             }
+            Dynamic::SlotDetails => d.slot_detail.clone(),
             Dynamic::MenuError => d.menu_error.chars().take(85).collect(),
             Dynamic::Legend => format!(
                 "{} · Zoom {:.0}%  |  {}",

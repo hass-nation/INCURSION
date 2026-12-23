@@ -130,3 +130,21 @@ pkg-config metadata; CI installs the standard development package.
 Actual window rendering, text fit on physical displays and audio output
 were not playtested because the local environment has no graphical display
 or sound device. The audio feature is optional and the layout is fixed-size.
+
+## Milestone 9 (0.9)
+
+Local verification: 73 engine tests (69 prior plus two audit and two managed
+save tests) and two headless Bevy interaction tests passed. The additional
+client test exercises actual menu controls for speed, motion and autosave,
+manual save rotation, automatic slot isolation, replay isolation and explicit
+previous-generation recovery. Both desktop feature variants type-check;
+local audio uses the installed ALSA runtime library with temporary pkg-config
+metadata, while CI installs the normal development package. Formatting passed.
+
+The [balance audit](balance-v09.md) ran 6,000 campaigns across 3,000 distinct
+seeds with exact save round-trips, identical serial and parallel CSV output,
+and a 300-campaign 64-world stress run. It is diagnostic; the current ruleset
+remains version 7 and existing saves are unchanged. Windows and Linux
+packaging jobs build the release binaries, run engine tests and execute
+the packaged-platform CLI audit. Visual and audio device testing, installer
+signing, a persistent settings file and human balance testing are outstanding.

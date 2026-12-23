@@ -58,3 +58,14 @@ decisions still flow through the campaign journal and deterministic replay.
 Effects and audio consume state transitions only. Menu drafts, camera
 navigation, visual time and mute are presentation state and are not persisted.
 See [desktop client architecture](client.md) for update ordering and controls.
+
+## Production boundary (0.9)
+
+Managed slots wrap the existing validated campaign serializer without changing
+the journal grammar or ruleset version. Explicit recovery loads the previous
+generation without rewriting the primary. An optional automated checkpoint
+is isolated from manual slots. The audit uses independent campaigns and
+per-worker deterministic state; worker count cannot affect final CSV ordering.
+Campaign summary and accomplishments are derived data. Rendering caches are
+keyed by session revision, tick and relevant inputs, not wall-clock time.
+See [production guide](production.md) and [balance baseline](balance-v09.md).

@@ -267,7 +267,11 @@ pub fn layout(
 ) {
     let graph = s.sim().graph();
     let now = time.elapsed_secs_f64();
-    let phase = time.elapsed_secs() * 3.;
+    let phase = if d.reduced_motion {
+        0.
+    } else {
+        time.elapsed_secs() * 3.
+    };
     for (mut transform, mut vis, sprite, node, label, connection, fleet, halo) in &mut entities {
         if let Some(n) = node {
             let p = d.nav.project(graph.universes()[n.0].position);
@@ -299,7 +303,11 @@ pub fn layout(
                     let width = if selected || hover {
                         3.5
                     } else if critical {
-                        2.0 + 0.9 * (phase + n.0 as f32).sin()
+                        if d.reduced_motion {
+                            2.5
+                        } else {
+                            2.0 + 0.9 * (phase + n.0 as f32).sin()
+                        }
                     } else {
                         1.3
                     };
@@ -320,7 +328,7 @@ pub fn layout(
             {
                 let a = d.nav.project(graph.universes()[f.from].position);
                 let b = d.nav.project(graph.universes()[f.to].position);
-                let fraction = if s.running && !d.menu && s.replay.is_none() {
+                let fraction = if !d.reduced_motion && s.running && !d.menu && s.replay.is_none() {
                     s.timer.fraction()
                 } else {
                     0.
@@ -361,7 +369,9 @@ pub fn layout(
                 Color::srgba(0.25, 0.65, 0.8, 0.30)
             };
             if crisis || unstable {
-                size += 6. * (phase + n.0 as f32).sin();
+                if !d.reduced_motion {
+                    size += 6. * (phase + n.0 as f32).sin();
+                }
                 color = if crisis {
                     Color::srgba(1., 0.2, 0.55, 0.9)
                 } else {
@@ -370,7 +380,7 @@ pub fn layout(
             }
             if let Some(&start) = state.collapse.get(&n.0) {
                 let t = ((now - start) / 2.) as f32;
-                size = 38. + 75. * t;
+                size = if d.reduced_motion { 46. } else { 38. + 75. * t };
                 color = Color::srgba(1., 0.34, 0.3, (1. - t).max(0.));
             } else if u.collapsed && !selected && !hover {
                 color = Color::srgba(0.4, 0.47, 0.52, 0.24);
