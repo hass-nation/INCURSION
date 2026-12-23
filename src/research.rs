@@ -279,6 +279,11 @@ impl Research {
     pub(crate) fn bonus_insight(&mut self, world: UniverseId, points: u16) {
         self.labs[world].add_insight(points);
     }
+    pub(crate) fn recover_archive(&mut self, world: UniverseId) -> u16 {
+        let lab = &mut self.labs[world];
+        lab.relics = lab.relics.saturating_add(1);
+        lab.add_insight(45)
+    }
     pub fn labs(&self) -> &[Laboratory] {
         &self.labs
     }

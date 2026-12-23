@@ -30,6 +30,7 @@ struct Session {
     view: usize,
     tech_cursor: usize,
     installation_cursor: usize,
+    signal_cursor: usize,
 }
 
 impl Session {
@@ -41,7 +42,7 @@ impl Session {
                 Difficulty::Story,
                 false,
                 Scenario::Academy,
-                BalanceProfile::Infrastructure,
+                BalanceProfile::Exploration,
             )
             .expect("valid campaign settings"),
             replay: None,
@@ -54,6 +55,7 @@ impl Session {
             view: 7,
             tech_cursor: 0,
             installation_cursor: 0,
+            signal_cursor: 0,
         }
     }
     fn replace_campaign(&mut self, campaign: Campaign) {
@@ -439,15 +441,20 @@ fn input(
         session.edge_cursor = (session.edge_cursor + 1) % len;
     }
     if pressed(KeyCode::KeyF) {
-        session.view = (session.view + 1) % 9;
+        session.view = (session.view + 1) % 10;
     }
-    if session.view == 8 && pressed(KeyCode::KeyQ) {
+    if session.view == 9 && (pressed(KeyCode::KeyQ) || pressed(KeyCode::KeyE)) {
+        let n = session.sim().exploration().map_or(1, |e| e.signals().len());
+        session.signal_cursor =
+            (session.signal_cursor + if pressed(KeyCode::KeyQ) { n - 1 } else { 1 }) % n;
+    } else if session.view == 8 && pressed(KeyCode::KeyQ) {
         session.installation_cursor = (session.installation_cursor + 3) % 4;
     } else if pressed(KeyCode::KeyQ) {
         session.tech_cursor =
             (session.tech_cursor + Technology::ALL.len() - 1) % Technology::ALL.len();
     }
-    if session.view == 8 && pressed(KeyCode::KeyE) {
+    if session.view == 9 { /* signal cursor handled above */
+    } else if session.view == 8 && pressed(KeyCode::KeyE) {
         session.installation_cursor = (session.installation_cursor + 1) % 4;
     } else if pressed(KeyCode::KeyE) {
         session.tech_cursor = (session.tech_cursor + 1) % Technology::ALL.len();
@@ -498,7 +505,22 @@ fn input(
         return;
     }
     let selected_kind = incursion::InstallationKind::ALL[session.installation_cursor];
-    let action = if session.view == 8 && pressed(KeyCode::KeyB) {
+    let action = if session.view == 9
+        && (pressed(KeyCode::KeyB) || pressed(KeyCode::KeyU) || pressed(KeyCode::KeyX))
+    {
+        let mission = if pressed(KeyCode::KeyB) {
+            incursion::ExplorationMission::Scout
+        } else if pressed(KeyCode::KeyU) {
+            incursion::ExplorationMission::Colonise
+        } else {
+            incursion::ExplorationMission::Excavate
+        };
+        Some(Intervention::Explore(
+            session.selected,
+            session.signal_cursor % session.sim().exploration().map_or(1, |e| e.signals().len()),
+            mission,
+        ))
+    } else if session.view == 8 && pressed(KeyCode::KeyB) {
         Some(Intervention::Build(session.selected, selected_kind))
     } else if session.view == 8 && pressed(KeyCode::KeyU) {
         Some(Intervention::Upgrade(session.selected, selected_kind))
@@ -897,6 +919,7 @@ fn redraw(
             incursion::Event::Story(e) => format!("{e:?}"),
             incursion::Event::Chronicle(e) => format!("{e:?}"),
             incursion::Event::Infrastructure(e) => format!("{e:?}"),
+            incursion::Event::Exploration(e) => format!("{e:?}"),
             incursion::Event::War(e) => match e {
                 incursion::WarEvent::Battle {
                     universe, winner, ..
@@ -991,6 +1014,49 @@ fn redraw(
         })
         .unwrap_or_else(|| "No events recorded".into());
     for mut text in &mut hud {
+        if session.view == 9 {
+            if let Some(e) = session.sim().exploration() {
+                let signal = &e.signals()[session.signal_cursor % e.signals().len()];
+                let survey = signal
+                    .survey()
+                    .map(|s| {
+                        format!(
+                            "Coordinates {:?} / phase {}\nHazard {} / {:?} cache",
+                            s.position, s.phase, s.hazard, s.cache
+                        )
+                    })
+                    .unwrap_or("Uncharted: scout to reveal".into());
+                let ledger = e.ledger();
+                let list = e
+                    .signals()
+                    .iter()
+                    .map(|s| {
+                        format!(
+                            "{} #{} / {}",
+                            if s.id == signal.id { ">" } else { " " },
+                            s.id,
+                            match s.state {
+                                incursion::SignalState::Fleet {
+                                    mission,
+                                    origin,
+                                    due,
+                                } => format!("{mission:?} #{origin} T{due}"),
+                                incursion::SignalState::Integrated { world } =>
+                                    format!("Settled #{world}"),
+                                incursion::SignalState::Recovered { world } =>
+                                    format!("Recovered #{world}"),
+                                state => format!("{state:?}"),
+                            }
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                **text = format!("EXPLORATION / {status}\nOrigin #{} / Energy {} / Supplies {}\n\nSIGNAL #{} / sector {} / strength {}\n{}\n\nScout 16E / Colonise 38E / Excavate 20E\nEach consumes 90 supplies\n\n{}\n\nSurveyed {} / Settled {} / Recovered {}\nLost fleets {} / {}\n\n{}",session.selected,session.sim().energy(),session.sim().civilisations().unwrap().societies()[session.selected].supplies,signal.id,signal.bearing,signal.strength,survey,list,ledger.surveyed,ledger.integrated,ledger.recovered,ledger.lost,ledger.launched,session.message);
+            } else {
+                **text = "EXPLORATION\n\nStart a campaign using the Exploration ruleset.".into();
+            }
+            continue;
+        }
         if session.view == 8 {
             if let Some(i) = session.sim().infrastructure() {
                 let site = &i.sites()[u.id];
@@ -1560,7 +1626,7 @@ mod client_tests {
             .pending()
             .unwrap()
             .clone();
-        click(&mut app, 516., 95.); // Archive
+        click(&mut app, 467., 95.); // Archive
         assert_eq!(app.world().resource::<Session>().view, 5);
         click(&mut app, 425., 708.); // Focus incident
         assert_eq!(app.world().resource::<Session>().selected, incident.world);
@@ -1595,7 +1661,7 @@ mod client_tests {
                     Difficulty::Story,
                     false,
                     Scenario::Sandbox,
-                    BalanceProfile::Infrastructure,
+                    BalanceProfile::Exploration,
                 )
                 .unwrap(),
             );
@@ -1610,7 +1676,7 @@ mod client_tests {
                 .id;
             s.selected = id;
         }
-        click(&mut app, 787., 95.); // Build tab
+        click(&mut app, 712., 95.); // Build tab
         assert_eq!(app.world().resource::<Session>().view, 8);
         click(&mut app, 359., 708.); // Build anchor
         assert_eq!(
@@ -1657,18 +1723,93 @@ mod client_tests {
         assert_eq!(s.campaign.decisions().len(), 3);
     }
     #[test]
+    fn exploration_tab_scout_mouse_keyboard_and_replay() {
+        let mut app = test_app();
+        click(&mut app, 860., 541.);
+        {
+            let mut s = app.world_mut().resource_mut::<Session>();
+            s.replace_campaign(
+                Campaign::with_profile(
+                    42,
+                    16,
+                    Difficulty::Story,
+                    false,
+                    Scenario::Sandbox,
+                    BalanceProfile::Exploration,
+                )
+                .unwrap(),
+            );
+            s.selected = s
+                .sim()
+                .graph()
+                .universes()
+                .iter()
+                .filter(|u| {
+                    u.stability >= 700
+                        && s.sim().civilisations().unwrap().societies()[u.id].supplies >= 90
+                })
+                .max_by_key(|u| (u.stability, u.population_millions))
+                .unwrap()
+                .id;
+        }
+        click(&mut app, 792., 95.);
+        assert_eq!(app.world().resource::<Session>().view, 9);
+        click(&mut app, 226., 708.);
+        assert_eq!(app.world().resource::<Session>().signal_cursor, 1);
+        click(&mut app, 67., 708.);
+        assert_eq!(app.world().resource::<Session>().signal_cursor, 0);
+        click(&mut app, 359., 708.);
+        let due = match app
+            .world()
+            .resource::<Session>()
+            .sim()
+            .exploration()
+            .unwrap()
+            .signals()[0]
+            .state
+        {
+            incursion::SignalState::Fleet { due, .. } => due,
+            state => panic!("expected fleet, got {state:?}"),
+        };
+        for _ in 0..due {
+            click(&mut app, 175., 667.);
+        }
+        assert_eq!(
+            app.world()
+                .resource::<Session>()
+                .sim()
+                .exploration()
+                .unwrap()
+                .signals()[0]
+                .state,
+            incursion::SignalState::Surveyed
+        );
+        click(&mut app, 520., 708.);
+        assert_eq!(
+            app.world().resource::<Session>().campaign.decisions().len(),
+            2
+        );
+        click(&mut app, 475., 667.);
+        click(&mut app, 359., 708.);
+        assert!(app.world().resource::<Session>().replay.is_some());
+        assert_eq!(
+            app.world().resource::<Session>().campaign.decisions().len(),
+            2
+        );
+    }
+    #[test]
     fn alpha_onboarding_advice_and_next_campaign_are_explicit() {
         let mut app = test_app();
         assert_eq!(
             app.world().resource::<deck::Deck>().menu_profile,
-            BalanceProfile::Infrastructure
+            BalanceProfile::Exploration
         );
         click(&mut app, 860., 541.); // launch default Academy
         assert_eq!(
             app.world().resource::<Session>().campaign.balance_profile(),
-            BalanceProfile::Infrastructure
+            BalanceProfile::Exploration
         );
-        click(&mut app, 426., 95.); // Intelligence tab
+        click(&mut app, 386., 95.); // Intelligence tab
         assert_eq!(app.world().resource::<Session>().view, 4);
         assert_eq!(
             app.world().resource::<Session>().campaign.decisions().len(),

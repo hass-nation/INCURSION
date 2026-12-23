@@ -97,6 +97,7 @@ pub struct Trial {
     pub policy: Policy,
     pub summary: CampaignSummary,
     pub infrastructure: Option<crate::InfrastructureLedger>,
+    pub exploration: Option<crate::ExplorationLedger>,
 }
 #[derive(Debug)]
 pub struct AuditError(pub String);
@@ -163,6 +164,9 @@ pub fn triage(s: &Simulation) -> Vec<Intervention> {
             actions.push(Intervention::PurgeEntropy(u.id));
         }
     }
+    if s.tick() % 5 == 0 && s.tick() < 100 && s.energy() >= 55 {
+        actions.extend(crate::advisor::exploration_candidates(s));
+    }
     if s.tick() % 6 == 0 && s.tick() < 100 && s.energy() >= 60 {
         let mut candidates = crate::advisor::infrastructure_candidates(s);
         if (s.tick() / 6) % 3 == 2 {
@@ -190,6 +194,7 @@ fn invariant(c: &Campaign) -> Result<(), AuditError> {
         != Some(t.initial_population())
         || s.energy() > ENERGY_CAP
         || s.infrastructure().is_some_and(|i| !i.valid(g))
+        || s.exploration().is_some_and(|e| !e.valid(g))
         || g.universes()
             .iter()
             .enumerate()
@@ -263,6 +268,7 @@ fn run_pair(
             policy,
             summary: CampaignSummary::from_campaign(&c),
             infrastructure: c.simulation().infrastructure().map(|i| i.ledger().clone()),
+            exploration: c.simulation().exploration().map(|e| e.ledger().clone()),
         });
     }
     Ok(rows)

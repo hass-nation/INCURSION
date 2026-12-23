@@ -8,7 +8,7 @@ use std::{fs::File, io::BufWriter, time::Instant};
 pub fn audit_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if !matches!(args.len(), 6 | 7) {
         return Err(
-            "audit <first-seed> <seed-count> <worlds> <workers> <csv-file> [classic|alpha|chronicles|infrastructure]".into(),
+            "audit <first-seed> <seed-count> <worlds> <workers> <csv-file> [classic|alpha|chronicles|infrastructure|exploration]".into(),
         );
     }
     let config = AuditConfig {
@@ -23,7 +23,10 @@ pub fn audit_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> 
         Some("alpha") => BalanceProfile::Alpha,
         Some("chronicles") => BalanceProfile::Chronicles,
         Some("infrastructure") => BalanceProfile::Infrastructure,
-        _ => return Err("expected classic, alpha, chronicles or infrastructure".into()),
+        Some("exploration") => BalanceProfile::Exploration,
+        _ => {
+            return Err("expected classic, alpha, chronicles, infrastructure or exploration".into())
+        }
     };
     let rows = audit::run_profile(config, profile)?;
     println!("Balance profile: {}", profile.name());
@@ -78,7 +81,28 @@ pub fn audit_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> 
             a.commands
         );
     }
-    if profile == BalanceProfile::Infrastructure {
+    if profile == BalanceProfile::Exploration {
+        for policy in Policy::ALL {
+            let stats = rows
+                .iter()
+                .filter(|r| r.policy == policy)
+                .filter_map(|r| r.exploration.as_ref())
+                .fold([0u64; 5], |a, l| {
+                    [
+                        a[0] + u64::from(l.launched),
+                        a[1] + u64::from(l.surveyed),
+                        a[2] + u64::from(l.integrated),
+                        a[3] + u64::from(l.recovered),
+                        a[4] + u64::from(l.lost),
+                    ]
+                });
+            println!("EXPLORATION {}: {} launches / {} surveyed / {} integrated / {} recovered / {} lost",policy.name(),stats[0],stats[1],stats[2],stats[3],stats[4]);
+        }
+    }
+    if matches!(
+        profile,
+        BalanceProfile::Infrastructure | BalanceProfile::Exploration
+    ) {
         for policy in Policy::ALL {
             let ledgers = rows
                 .iter()

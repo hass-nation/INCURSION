@@ -512,6 +512,16 @@ impl Timeline {
         self.update_epoch(&mut events);
         Ok(events)
     }
+    // Discovery records settlement provenance rather than a physical bifurcation.
+    pub(crate) fn record_discovery(&mut self, origin: UniverseId, tick: u64) {
+        self.records.push(Lineage {
+            parent: Some(origin),
+            born: tick,
+            fate: Fate::Active,
+            scar: 0,
+            last_branch: Some(tick),
+        });
+    }
     /// A controlled merge archives the source; the physical inactive flag is used
     /// for both tombstones. Its population is zeroed, not counted as a death.
     pub(crate) fn merge(

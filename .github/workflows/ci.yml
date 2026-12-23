@@ -73,6 +73,21 @@ jobs:
           cargo run --release --locked --bin incursion-cli -- audit 150000 100 16 1 /tmp/infra-serial.csv infrastructure
           cargo run --release --locked --bin incursion-cli -- audit 150000 100 16 4 /tmp/infra-parallel.csv infrastructure
           cmp /tmp/infra-serial.csv /tmp/infra-parallel.csv
+      - name: Exploration settlement, salvage and deterministic audit
+        run: |
+          cargo run --locked --bin incursion-cli -- exploration sandbox 42 16 story 0 /tmp/exploration.save observe
+          cargo run --locked --bin incursion-cli -- order /tmp/exploration.save scout 8 0
+          cargo run --locked --bin incursion-cli -- resume /tmp/exploration.save 5 observe
+          cargo run --locked --bin incursion-cli -- order /tmp/exploration.save colonise 8 0
+          cargo run --locked --bin incursion-cli -- resume /tmp/exploration.save 7 observe
+          cargo run --locked --bin incursion-cli -- order /tmp/exploration.save aid 16
+          cargo run --locked --bin incursion-cli -- order /tmp/exploration.save excavate 16 0
+          cargo run --locked --bin incursion-cli -- resume /tmp/exploration.save 6 observe
+          cargo run --locked --bin incursion-cli -- inspect /tmp/exploration.save | grep 'Recovered { world: 16 }'
+          cargo run --locked --bin incursion-cli -- replay /tmp/exploration.save 5
+          cargo run --release --locked --bin incursion-cli -- audit 180000 100 16 1 /tmp/explore-serial.csv exploration
+          cargo run --release --locked --bin incursion-cli -- audit 180000 100 16 4 /tmp/explore-parallel.csv exploration
+          cmp /tmp/explore-serial.csv /tmp/explore-parallel.csv
       - name: Managed save smoke test
         env:
           INCURSION_DATA_DIR: /tmp/incursion-managed
