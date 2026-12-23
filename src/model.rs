@@ -156,6 +156,26 @@ impl Graph {
         })
     }
 
+    // Only the timeline engine may mutate topology; prior IDs and link indices are never reordered.
+    pub(crate) fn append_universe(&mut self, u: Universe) {
+        assert_eq!(u.id, self.universes.len());
+        assert!(self.universes.len() < MAX_UNIVERSES);
+        self.universes.push(u);
+        self.adjacent.push(Vec::new());
+    }
+    pub(crate) fn append_link(&mut self, mut l: Link) {
+        if l.a > l.b {
+            std::mem::swap(&mut l.a, &mut l.b);
+        }
+        assert!(l.a < l.b && l.b < self.universes.len());
+        debug_assert!(!self.adjacent[l.a]
+            .iter()
+            .any(|&i| self.links[i].a == l.a && self.links[i].b == l.b));
+        let idx = self.links.len();
+        self.adjacent[l.a].push(idx);
+        self.adjacent[l.b].push(idx);
+        self.links.push(l);
+    }
     pub fn universes(&self) -> &[Universe] {
         &self.universes
     }

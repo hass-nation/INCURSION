@@ -231,24 +231,7 @@ impl Research {
         let surveys = graph
             .links()
             .iter()
-            .map(|l| {
-                let a = &graph.universes()[l.a];
-                let b = &graph.universes()[l.b];
-                let signature = mix((l.a as u64) << 48
-                    ^ (l.b as u64) << 32
-                    ^ (a.phase as u64) << 20
-                    ^ (b.phase as u64) << 10
-                    ^ u64::from(l.weight));
-                SurveyRecord {
-                    surveyed: false,
-                    discovered_relic: false,
-                    attempts: 0,
-                    cooldown_until: 0,
-                    last_outcome: None,
-                    active: None,
-                    signature,
-                }
-            })
+            .map(|l| Self::new_survey(graph, l))
             .collect();
         Self {
             labs: vec![Laboratory::new(); graph.universes().len()],
@@ -258,6 +241,40 @@ impl Research {
             failed_expeditions: 0,
             cancelled_expeditions: 0,
         }
+    }
+    fn new_survey(graph: &Graph, l: &crate::Link) -> SurveyRecord {
+        let a = &graph.universes()[l.a];
+        let b = &graph.universes()[l.b];
+        let signature = mix((l.a as u64) << 48
+            ^ (l.b as u64) << 32
+            ^ (a.phase as u64) << 20
+            ^ (b.phase as u64) << 10
+            ^ u64::from(l.weight));
+        SurveyRecord {
+            surveyed: false,
+            discovered_relic: false,
+            attempts: 0,
+            cooldown_until: 0,
+            last_outcome: None,
+            active: None,
+            signature,
+        }
+    }
+    pub(crate) fn extend_graph(&mut self, graph: &Graph) {
+        self.labs
+            .resize_with(graph.universes().len(), Laboratory::new);
+        self.active_origin.resize(graph.universes().len(), None);
+        for l in &graph.links()[self.surveys.len()..] {
+            self.surveys.push(Self::new_survey(graph, l));
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn unlock_for_test(&mut self, id: UniverseId, t: Technology) {
+        for &p in t.prerequisites() {
+            self.unlock_for_test(id, p);
+        }
+        self.labs[id].known[t.index()] = true;
+        self.labs[id].progress[t.index()] = t.cost();
     }
     pub fn labs(&self) -> &[Laboratory] {
         &self.labs

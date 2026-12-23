@@ -159,6 +159,60 @@ impl Civilisations {
             total_traded: 0,
         }
     }
+    pub(crate) fn split_world(&mut self, parent: UniverseId) {
+        let p = &mut self.societies[parent];
+        let child = Civilisation {
+            doctrine: p.doctrine,
+            supplies: p.supplies / 4,
+            credits: p.credits / 4,
+            cohesion: p.cohesion.saturating_sub(50),
+            capacity_millions: p.capacity_millions / 4,
+            received_millions: 0,
+            evacuated_millions: 0,
+            shortages: 0,
+            repairs: 0,
+        };
+        p.supplies -= child.supplies;
+        p.credits -= child.credits;
+        p.capacity_millions -= child.capacity_millions;
+        self.societies.push(child);
+    }
+    pub(crate) fn merge_worlds(
+        &mut self,
+        into: UniverseId,
+        source: UniverseId,
+        target_pop: u32,
+        source_pop: u32,
+    ) {
+        let archived = self.societies[source].clone();
+        let target = &mut self.societies[into];
+        target.supplies = (target.supplies + archived.supplies).min(STOCK_CAP);
+        target.credits = (target.credits + archived.credits).min(STOCK_CAP);
+        target.capacity_millions = target
+            .capacity_millions
+            .saturating_add(archived.capacity_millions);
+        let weighted = (u64::from(target.cohesion) * u64::from(target_pop)
+            + u64::from(archived.cohesion) * u64::from(source_pop))
+            / u64::from(target_pop + source_pop);
+        target.cohesion = (weighted as u16).saturating_sub(80);
+        // Keep historical counters at their original identities for audit/ledger reconciliation.
+        let source = &mut self.societies[source];
+        source.supplies = 0;
+        source.credits = 0;
+        source.capacity_millions = 0;
+        source.cohesion = 0;
+    }
+    pub(crate) fn extend_links(&mut self, graph: &Graph) {
+        for l in &graph.links()[self.diplomacy.len()..] {
+            self.diplomacy.push(Diplomacy {
+                trust: (l.weight as i16 / 30).clamp(0, 32),
+                relation: Relation::Neutral,
+                traded: 0,
+                migrated: 0,
+                joint_repairs: 0,
+            });
+        }
+    }
     pub fn societies(&self) -> &[Civilisation] {
         &self.societies
     }

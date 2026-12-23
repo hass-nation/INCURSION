@@ -11,6 +11,21 @@ fn forecast(sim: &Simulation) -> i64 {
         .iter()
         .map(|u| i64::from(u.stability))
         .sum();
+    // Campaign objectives reward population, not duplicating timeline count.
+    if let Some(t) = future.timeline() {
+        let survivors = t.survivor_population(future.graph()) as i64;
+        let living = future.living().max(1) as i64;
+        let outcome = match t.status() {
+            incursion::CampaignStatus::Victory => 2_000_000,
+            incursion::CampaignStatus::Defeat(_) => -2_000_000,
+            _ => 0,
+        };
+        return survivors * 100 + stability / living * 20
+            - i64::from(t.entropy()) * 100
+            - t.critical_links(future.graph()) as i64 * 2000
+            + i64::from(future.energy()) * 40
+            + outcome;
+    }
     // Prefer preserving population, then healthy realities, while retaining intervention capacity.
     -(future.lost_millions() as i64) * 100
         + future.living() as i64 * 2500
@@ -78,9 +93,43 @@ fn defend(sim: &mut Simulation) {
                     .map(|link| Intervention::LaunchExpedition(i, link))
             }))
     });
+    let timeline_candidates = sim.timeline().into_iter().flat_map(|t| {
+        let graph = sim.graph();
+        let purge = graph
+            .universes()
+            .iter()
+            .filter(|u| !u.collapsed)
+            .max_by_key(|u| (t.records()[u.id].scar, std::cmp::Reverse(u.id)))
+            .filter(|u| t.entropy() > 100 || t.records()[u.id].scar > 0)
+            .map(|u| Intervention::PurgeEntropy(u.id));
+        let merge = graph
+            .links()
+            .iter()
+            .enumerate()
+            .flat_map(|(idx, l)| [(l.a, idx), (l.b, idx)])
+            .filter(|&(id, idx)| {
+                t.merge_eligibility(
+                    graph,
+                    sim.civilisations().unwrap(),
+                    sim.research().unwrap(),
+                    id,
+                    idx,
+                )
+                .is_ok()
+            })
+            .map(|(id, idx)| Intervention::Merge(id, idx));
+        let branch = graph
+            .universes()
+            .iter()
+            .filter(|u| t.branch_eligibility(graph, u.id, sim.tick()).is_ok())
+            .max_by_key(|u| (u.stability, std::cmp::Reverse(u.id)))
+            .map(|u| Intervention::Branch(u.id));
+        purge.into_iter().chain(merge).chain(branch)
+    });
     for action in candidates
         .chain(civic_candidates)
         .chain(research_candidates)
+        .chain(timeline_candidates)
     {
         let mut trial = sim.clone();
         if trial.intervene(action.clone()).is_ok() {
@@ -100,28 +149,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help") || args.len() > 3 {
         println!(
-            "incursion-cli [seed] [ticks] [observe|defend|civilisations|council|frontier|director]"
+            "incursion-cli [seed] [ticks] [observe|defend|civilisations|council|frontier|director|timeline|campaign]"
         );
         return Ok(());
     }
     let seed = args.first().map(|a| a.parse()).transpose()?.unwrap_or(42);
     let ticks: u64 = args.get(1).map(|a| a.parse()).transpose()?.unwrap_or(100);
     let mode = args.get(2).map(String::as_str).unwrap_or("observe");
-    let (defensive, civic, research) = match mode {
-        "observe" => (false, false, false),
-        "defend" => (true, false, false),
-        "civilisations" => (false, true, false),
-        "council" => (true, true, false),
-        "frontier" => (false, true, true),
-        "director" => (true, true, true),
+    let (defensive, civic, research, timeline) = match mode {
+        "observe" => (false, false, false, false),
+        "defend" => (true, false, false, false),
+        "civilisations" => (false, true, false, false),
+        "council" => (true, true, false, false),
+        "frontier" => (false, true, true, false),
+        "director" => (true, true, true, false),
+        "timeline"=>(false,true,true,true),
+        "campaign"=>(true,true,true,true),
         _ => {
             return Err(
-                "expected observe, defend, civilisations, council, frontier or director".into(),
+                "expected observe, defend, civilisations, council, frontier, director, timeline or campaign".into(),
             )
         }
     };
     let graph = generate(seed, 16)?;
-    let mut sim = if research {
+    let mut sim = if timeline {
+        Simulation::with_timelines(graph, seed)
+    } else if research {
         Simulation::with_research(graph)
     } else if civic {
         Simulation::with_civilisations(graph)
@@ -130,7 +183,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     println!("INCURSION | seed {seed} | mode {mode}");
     for _ in 0..ticks {
-        if sim.living() == 0 {
+        if sim.living() == 0 || sim.campaign_finished() {
             break;
         }
         if defensive {
@@ -158,7 +211,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "{:12} {:4}/1000 {}",
             u.name,
             u.stability,
-            if u.collapsed { "COLLAPSED" } else { "LIVE" }
+            if sim
+                .timeline()
+                .is_some_and(|t| matches!(t.records()[u.id].fate, incursion::Fate::Merged { .. }))
+            {
+                "MERGED"
+            } else if u.collapsed {
+                "COLLAPSED"
+            } else {
+                "LIVE"
+            }
         );
     }
     if let Some(c) = sim.civilisations() {
@@ -180,6 +242,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .filter(|l| l.knows(incursion::Technology::NullLattice))
             .count();
         println!("Research: {discoveries} discoveries | {relics} relics | {null} null lattices | {} surveys | {} failed | {} cancelled",r.successful_expeditions(),r.failed_expeditions(),r.cancelled_expeditions());
+    }
+    if let Some(t) = sim.timeline() {
+        println!("Timeline: {:?} | tick {} | entropy {} | {} branches | {} merges | {} crises | survivors {} / {} million | {} critical links", t.status(),sim.tick(),t.entropy(),t.branches(),t.mergers(),t.crises(),t.survivor_population(sim.graph()),t.initial_population(),t.critical_links(sim.graph()));
     }
     Ok(())
 }
