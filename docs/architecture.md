@@ -48,3 +48,13 @@ The warfare layer owns territorial control, fleet and treasury ledgers independe
 ## Narrative director (0.7)
 
 Scenario setup changes only the generated starting graph. The optional director schedules chapter objectives and crisis windows, adds pressure bias before physical resolution, and observes accepted commands and terminal outcomes. It has bounded histories and no external randomness. Narrative state is included in event-sourced saves and cloned intelligence forecasts. See [story](story.md).
+
+## Client presentation boundary (0.8)
+
+The Bevy desktop is optional and has no authority over simulation rules.
+Pure projection/picking/clipping and PCM synthesis are independently testable
+without Bevy. The command deck emits existing input commands; accepted
+decisions still flow through the campaign journal and deterministic replay.
+Effects and audio consume state transitions only. Menu drafts, camera
+navigation, visual time and mute are presentation state and are not persisted.
+See [desktop client architecture](client.md) for update ordering and controls.

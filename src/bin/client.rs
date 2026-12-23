@@ -1,5 +1,13 @@
 use bevy::prelude::*;
+use bevy::sprite::Anchor;
 use bevy::window::WindowResolution;
+#[cfg(feature = "client-audio")]
+#[path = "client/audio.rs"]
+mod audio;
+#[path = "client/deck.rs"]
+mod deck;
+#[path = "client/effects.rs"]
+mod effects;
 use incursion::{
     Campaign, CivilEvent, CrisisChoice, Difficulty, ExpeditionOutcome, Fate, Goal, IntelReport,
     Intervention, Lesson, ResearchEvent, Scenario, Simulation, Stage, Stance, Technology,
@@ -45,6 +53,13 @@ impl Session {
             tech_cursor: 0,
         }
     }
+    fn replace_campaign(&mut self, campaign: Campaign) {
+        let revision = self.revision.wrapping_add(1);
+        *self = Self::new();
+        self.campaign = campaign;
+        self.revision = revision;
+        self.message = "Campaign ready.".into();
+    }
     fn sim(&self) -> &Simulation {
         self.replay
             .as_ref()
@@ -73,25 +88,43 @@ struct MapShape {
 }
 
 fn main() {
-    App::new()
-        .insert_resource(ClearColor(Color::srgb(0.028, 0.043, 0.075)))
+    let mut app = App::new();
+    app.insert_resource(ClearColor(Color::srgb(0.028, 0.043, 0.075)))
         .insert_resource(Session::new())
         .init_resource::<MapShape>()
+        .init_resource::<deck::Deck>()
+        .init_resource::<effects::Animation>()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "INCURSION // Dimensional Authority".into(),
-                resolution: WindowResolution::new(1280.0, 800.0),
+                resolution: WindowResolution::new(1280.0, 800.0).with_scale_factor_override(1.0),
                 resizable: false,
                 ..default()
             }),
             ..default()
         }))
-        .add_systems(Startup, setup)
+        .add_systems(Startup, (setup, deck::setup, effects::setup).chain())
         .add_systems(
             Update,
-            (input, advance, sync_map, sync_fleet_markers, redraw).chain(),
-        )
-        .run();
+            (
+                deck::mouse_input,
+                input,
+                advance,
+                sync_map,
+                sync_fleet_markers,
+                redraw,
+                effects::animate_state,
+                effects::layout,
+                deck::refresh,
+            )
+                .chain(),
+        );
+    #[cfg(feature = "client-audio")]
+    {
+        app.add_systems(Startup, audio::setup)
+            .add_systems(Update, audio::update.after(deck::refresh));
+    }
+    app.run();
 }
 
 fn location(u: &incursion::Universe) -> Vec2 {
@@ -104,7 +137,16 @@ fn sync_map(
     mut commands: Commands,
     session: Res<Session>,
     mut shape: ResMut<MapShape>,
-    entities: Query<Entity, Or<(With<Reality>, With<Connection>, With<RealityLabel>)>>,
+    assets: Res<effects::VisualAssets>,
+    entities: Query<
+        Entity,
+        Or<(
+            With<Reality>,
+            With<Connection>,
+            With<RealityLabel>,
+            With<effects::Halo>,
+        )>,
+    >,
 ) {
     let graph = session.sim().graph();
     let nodes = graph.universes().len();
@@ -137,15 +179,28 @@ fn sync_map(
         let p = location(u);
         commands.spawn((
             Reality(u.id),
-            Sprite::from_color(Color::WHITE, Vec2::splat(21.0)),
+            Sprite {
+                image: assets.planet.clone(),
+                custom_size: Some(Vec2::splat(28.)),
+                ..default()
+            },
             Transform::from_xyz(p.x, p.y, 2.0)
                 .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_4)),
         ));
         commands.spawn((
+            effects::Halo(u.id),
+            Sprite {
+                image: assets.ring.clone(),
+                custom_size: Some(Vec2::splat(42.)),
+                ..default()
+            },
+            Transform::from_xyz(p.x, p.y, 1.),
+        ));
+        commands.spawn((
             RealityLabel(u.id),
-            Text2d::new(format!("{:02}", u.id)),
+            Text2d::new(format!("{:02} · {}", u.id, u.name)),
             TextFont {
-                font_size: 13.0,
+                font_size: 11.0,
                 ..default()
             },
             TextColor(Color::srgb(0.85, 0.93, 1.0)),
@@ -203,38 +258,33 @@ fn sync_fleet_markers(
 fn setup(mut commands: Commands) {
     commands.spawn(Camera2d);
     commands.spawn((
-        Sprite::from_color(Color::srgb(0.055, 0.083, 0.13), Vec2::new(370.0, 690.0)),
-        Transform::from_xyz(435.0, 0.0, -1.0),
-    ));
-    commands.spawn((
-        Text2d::new("I N C U R S I O N"),
-        TextFont {
-            font_size: 28.0,
-            ..default()
-        },
-        TextColor(Color::srgb(0.79, 0.93, 1.0)),
-        Transform::from_xyz(-205.0, 345.0, 3.0),
-    ));
-    commands.spawn((
         Hud,
         Text2d::new(""),
         TextFont {
-            font_size: 16.0,
+            font_size: 14.,
             ..default()
         },
-        TextColor(Color::srgb(0.83, 0.91, 0.98)),
-        Transform::from_xyz(435.0, 15.0, 3.0),
-    ));
-    commands.spawn((
-        Text2d::new("Space  Play/Pause   N  Tick   Left/Right  Reality   Tab  Link   F  View\nS  Stabilise (28)   D  Separate (60)   A  Aid (20)   M  Mediate (15)\nQ/E  Tech   P  Prioritise   U  Auto   G  Grant (24)   X  Survey (30)\nB  Branch (45)   J  Merge (50)   H  Purge (35)   R  Restart\nF5 Save   F9 Load   [ / ] Replay   Esc Live   Y Difficulty   T Warfare (new game)\nC Recruit   V Deploy half   1 Peace   2 Alliance   3 War\nO Scenario (new game)   I Focus   L Protect   K Exploit"),
-        TextFont { font_size: 13.0, ..default() },
-        TextColor(Color::srgb(0.69, 0.83, 0.9)),
-        Transform::from_xyz(-205.0, -337.0, 3.0),
+        TextColor(deck::INK),
+        Anchor::TopLeft,
+        bevy::text::TextBounds::new(382., 580.),
+        Transform::from_translation(deck::xyz(
+            incursion::presentation::Point::new(862., 154.),
+            11.,
+        )),
     ));
 }
 
-fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
-    if keys.just_pressed(KeyCode::KeyR) {
+fn input(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut session: ResMut<Session>,
+    mut deck: ResMut<deck::Deck>,
+) {
+    if deck.block_game {
+        return;
+    }
+    let virtual_key = deck.virtual_key;
+    let pressed = |key| keys.just_pressed(key) || virtual_key == Some(key);
+    if pressed(KeyCode::KeyR) {
         let campaign = Campaign::with_scenario(
             session.campaign.seed(),
             session.campaign.original_count(),
@@ -249,13 +299,13 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
         session.revision = revision;
         return;
     }
-    if keys.just_pressed(KeyCode::F5) {
+    if pressed(KeyCode::F5) {
         session.message = match session.campaign.save("incursion.quicksave") {
             Ok(()) => "Live campaign saved.".into(),
             Err(e) => format!("Save: {e}"),
         };
     }
-    if keys.just_pressed(KeyCode::F9) {
+    if pressed(KeyCode::F9) {
         match Campaign::load("incursion.quicksave") {
             Ok(c) => {
                 session.campaign = c;
@@ -270,7 +320,7 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
         }
         return;
     }
-    if keys.just_pressed(KeyCode::KeyY)
+    if pressed(KeyCode::KeyY)
         && session.replay.is_none()
         && session.campaign.simulation().tick() == 0
         && session.campaign.decisions().is_empty()
@@ -287,7 +337,7 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
         session.running = false;
         session.revision = session.revision.wrapping_add(1);
     }
-    if keys.just_pressed(KeyCode::KeyT)
+    if pressed(KeyCode::KeyT)
         && session.replay.is_none()
         && session.campaign.simulation().tick() == 0
         && session.campaign.decisions().is_empty()
@@ -309,7 +359,7 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
         session.revision = session.revision.wrapping_add(1);
         session.message = format!("Warfare: {}", if enabled { "enabled" } else { "disabled" });
     }
-    if keys.just_pressed(KeyCode::KeyO)
+    if pressed(KeyCode::KeyO)
         && session.replay.is_none()
         && session.campaign.simulation().tick() == 0
         && session.campaign.decisions().is_empty()
@@ -335,15 +385,15 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
         session.view = 7;
         session.message = format!("Scenario: {}", scenario.name());
     }
-    if keys.just_pressed(KeyCode::Escape) && session.replay.take().is_some() {
+    if pressed(KeyCode::Escape) && session.replay.take().is_some() {
         session.revision = session.revision.wrapping_add(1);
         session.selected = 0;
         session.edge_cursor = 0;
         session.message = "Returned to live campaign.".into();
     }
-    if keys.just_pressed(KeyCode::BracketLeft) || keys.just_pressed(KeyCode::BracketRight) {
+    if pressed(KeyCode::BracketLeft) || pressed(KeyCode::BracketRight) {
         let tick = session.sim().tick();
-        let target = if keys.just_pressed(KeyCode::BracketLeft) {
+        let target = if pressed(KeyCode::BracketLeft) {
             tick.saturating_sub(5)
         } else {
             (tick + 5).min(session.campaign.simulation().tick())
@@ -360,19 +410,19 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
             Err(e) => session.message = format!("Replay: {e}"),
         }
     }
-    if keys.just_pressed(KeyCode::Space) && session.replay.is_none() {
+    if pressed(KeyCode::Space) && session.replay.is_none() {
         session.running = !session.running && !session.sim().campaign_finished();
     }
     let count = session.sim().graph().universes().len();
-    if keys.just_pressed(KeyCode::ArrowRight) {
+    if pressed(KeyCode::ArrowRight) {
         session.selected = (session.selected + 1) % count;
         session.edge_cursor = 0;
     }
-    if keys.just_pressed(KeyCode::ArrowLeft) {
+    if pressed(KeyCode::ArrowLeft) {
         session.selected = (session.selected + count - 1) % count;
         session.edge_cursor = 0;
     }
-    if keys.just_pressed(KeyCode::Tab) {
+    if pressed(KeyCode::Tab) {
         let len = session
             .sim()
             .graph()
@@ -381,17 +431,17 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
             .len();
         session.edge_cursor = (session.edge_cursor + 1) % len;
     }
-    if keys.just_pressed(KeyCode::KeyF) {
+    if pressed(KeyCode::KeyF) {
         session.view = (session.view + 1) % 8;
     }
-    if keys.just_pressed(KeyCode::KeyQ) {
+    if pressed(KeyCode::KeyQ) {
         session.tech_cursor =
             (session.tech_cursor + Technology::ALL.len() - 1) % Technology::ALL.len();
     }
-    if keys.just_pressed(KeyCode::KeyE) {
+    if pressed(KeyCode::KeyE) {
         session.tech_cursor = (session.tech_cursor + 1) % Technology::ALL.len();
     }
-    if keys.just_pressed(KeyCode::KeyI) {
+    if pressed(KeyCode::KeyI) {
         let focus = session.sim().story().and_then(|s| {
             let mission = s.active_mission().and_then(|m| match m.goal {
                 Goal::Lesson(Lesson::Stabilise(id) | Lesson::Fund(id))
@@ -420,13 +470,15 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
             session.selected = id;
             session.edge_cursor = cursor;
             session.view = 7;
+            deck.nav
+                .focus(session.sim().graph().universes()[id].position);
         }
     }
     if session.replay.is_some() {
         return;
     }
-    let action = if keys.just_pressed(KeyCode::KeyL) || keys.just_pressed(KeyCode::KeyK) {
-        let choice = if keys.just_pressed(KeyCode::KeyL) {
+    let action = if pressed(KeyCode::KeyL) || pressed(KeyCode::KeyK) {
+        let choice = if pressed(KeyCode::KeyL) {
             CrisisChoice::Protect
         } else {
             CrisisChoice::Exploit
@@ -436,9 +488,9 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
             .story()
             .and_then(|s| s.pending_crisis())
             .map(|c| Intervention::ResolveCrisis(c.id, choice))
-    } else if keys.just_pressed(KeyCode::KeyC) {
+    } else if pressed(KeyCode::KeyC) {
         Some(Intervention::Recruit(session.selected))
-    } else if keys.just_pressed(KeyCode::KeyV) {
+    } else if pressed(KeyCode::KeyV) {
         let units = session
             .sim()
             .warfare()
@@ -448,13 +500,10 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
             session.target_link(),
             units,
         ))
-    } else if keys.just_pressed(KeyCode::Digit1)
-        || keys.just_pressed(KeyCode::Digit2)
-        || keys.just_pressed(KeyCode::Digit3)
-    {
-        let stance = if keys.just_pressed(KeyCode::Digit1) {
+    } else if pressed(KeyCode::Digit1) || pressed(KeyCode::Digit2) || pressed(KeyCode::Digit3) {
+        let stance = if pressed(KeyCode::Digit1) {
             Stance::Peace
-        } else if keys.just_pressed(KeyCode::Digit2) {
+        } else if pressed(KeyCode::Digit2) {
             Stance::Alliance
         } else {
             Stance::War
@@ -464,33 +513,33 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
             .warfare()
             .and_then(|w| w.territories()[session.selected].owner)
             .map(|f| Intervention::Diplomacy(f, stance))
-    } else if keys.just_pressed(KeyCode::KeyB) {
+    } else if pressed(KeyCode::KeyB) {
         Some(Intervention::Branch(session.selected))
-    } else if keys.just_pressed(KeyCode::KeyJ) {
+    } else if pressed(KeyCode::KeyJ) {
         Some(Intervention::Merge(session.selected, session.target_link()))
-    } else if keys.just_pressed(KeyCode::KeyH) {
+    } else if pressed(KeyCode::KeyH) {
         Some(Intervention::PurgeEntropy(session.selected))
-    } else if keys.just_pressed(KeyCode::KeyU) {
+    } else if pressed(KeyCode::KeyU) {
         Some(Intervention::AutoResearch(session.selected))
-    } else if keys.just_pressed(KeyCode::KeyP) {
+    } else if pressed(KeyCode::KeyP) {
         Some(Intervention::DirectResearch(
             session.selected,
             Technology::ALL[session.tech_cursor],
         ))
-    } else if keys.just_pressed(KeyCode::KeyG) {
+    } else if pressed(KeyCode::KeyG) {
         Some(Intervention::FundResearch(session.selected))
-    } else if keys.just_pressed(KeyCode::KeyX) {
+    } else if pressed(KeyCode::KeyX) {
         Some(Intervention::LaunchExpedition(
             session.selected,
             session.target_link(),
         ))
-    } else if keys.just_pressed(KeyCode::KeyA) {
+    } else if pressed(KeyCode::KeyA) {
         Some(Intervention::Aid(session.selected))
-    } else if keys.just_pressed(KeyCode::KeyM) {
+    } else if pressed(KeyCode::KeyM) {
         Some(Intervention::Mediate(session.target_link()))
-    } else if keys.just_pressed(KeyCode::KeyS) {
+    } else if pressed(KeyCode::KeyS) {
         Some(Intervention::Stabilise(session.selected))
-    } else if keys.just_pressed(KeyCode::KeyD) {
+    } else if pressed(KeyCode::KeyD) {
         Some(Intervention::Separate(session.target_link()))
     } else {
         None
@@ -501,13 +550,13 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
             Err(error) => format!("Rejected: {error:?}"),
         };
     }
-    if keys.just_pressed(KeyCode::KeyN) && !session.running {
+    if pressed(KeyCode::KeyN) && !session.running {
         session.campaign.step();
     }
 }
 
-fn advance(time: Res<Time>, mut session: ResMut<Session>) {
-    if !session.running {
+fn advance(time: Res<Time>, mut session: ResMut<Session>, deck: Res<deck::Deck>) {
+    if deck.menu || !session.running {
         return;
     }
     session.timer.tick(time.delta());
@@ -525,7 +574,8 @@ fn redraw(
     mut intel_cache: Local<Option<((u64, u64, usize), IntelReport)>>,
     mut nodes: Query<(&Reality, &mut Sprite), Without<Connection>>,
     mut connections: Query<(&Connection, &mut Sprite), Without<Reality>>,
-    mut labels: Query<(&RealityLabel, &mut TextColor)>,
+    deck: Res<deck::Deck>,
+    mut labels: Query<(&RealityLabel, &mut TextColor, &mut Text2d)>,
     mut hud: Query<&mut Text2d, (With<Hud>, Without<RealityLabel>)>,
 ) {
     let graph = session.sim().graph();
@@ -594,12 +644,23 @@ fn redraw(
             sprite.color = Color::srgb(0.65, 0.45, 1.0);
         }
         sprite.custom_size = Some(Vec2::splat(if node.0 == session.selected {
-            32.0
+            37.0
         } else {
-            21.0
+            28.0
         }));
     }
-    for (label, mut color) in &mut labels {
+    for (label, mut color, mut text) in &mut labels {
+        let name = if label.0 == session.selected
+            || deck.hovered == Some(incursion::presentation::MapHit::World(label.0))
+        {
+            format!("{:02} · {}", label.0, graph.universes()[label.0].name)
+        } else {
+            format!("{:02}", label.0)
+        };
+        if text.0 != name {
+            text.0 = name;
+        }
+
         color.0 = if label.0 == session.selected {
             Color::srgb(1.0, 0.9, 0.45)
         } else {
@@ -959,6 +1020,144 @@ fn redraw(
             u.phase, u.drift, u.population_millions, if session.sim().timeline().is_some_and(|t| matches!(t.records()[u.id].fate,Fate::Merged{..})){"MERGED"}else if u.collapsed {"COLLAPSED"}else{"LIVE"},
             l.a, l.b, l.weight, l.pressure, if l.separated { "SEPARATED".into() } else { format!("{:?}", l.stage()) },
             latest, &session.message
+        );
+    }
+}
+
+#[cfg(test)]
+mod client_tests {
+    use super::*;
+    use bevy::{
+        input::mouse::{MouseMotion, MouseWheel},
+        window::PrimaryWindow,
+    };
+
+    // Exercise the actual update chain without a display or GPU. Rendering and
+    // audio device plugins are deliberately absent.
+    fn test_app() -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(Session::new())
+            .init_resource::<MapShape>()
+            .init_resource::<deck::Deck>()
+            .init_resource::<effects::Animation>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .add_event::<MouseMotion>()
+            .add_event::<MouseWheel>()
+            .add_systems(Startup, (setup, deck::setup, effects::setup).chain())
+            .add_systems(
+                Update,
+                (
+                    deck::mouse_input,
+                    input,
+                    advance,
+                    sync_map,
+                    sync_fleet_markers,
+                    redraw,
+                    effects::animate_state,
+                    effects::layout,
+                    deck::refresh,
+                )
+                    .chain(),
+            );
+        app.world_mut().spawn((
+            Window {
+                resolution: WindowResolution::new(1280., 800.).with_scale_factor_override(1.),
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        app.update();
+        app
+    }
+
+    fn click(app: &mut App, x: f32, y: f32) {
+        let world = app.world_mut();
+        let mut windows = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
+        windows
+            .single_mut(world)
+            .set_cursor_position(Some(Vec2::new(x, y)));
+        world
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.clear();
+        mouse.release(MouseButton::Left);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .clear();
+    }
+
+    #[test]
+    fn mouse_campaign_launch_actions_replay_and_resume() {
+        let mut app = test_app();
+        assert!(app.world().resource::<deck::Deck>().menu);
+        click(&mut app, 280., 216.); // Academy
+        click(&mut app, 660., 384.); // Story
+        click(&mut app, 860., 541.); // Launch
+        assert!(!app.world().resource::<deck::Deck>().menu);
+        assert_eq!(
+            app.world().resource::<Session>().campaign.scenario(),
+            Scenario::Academy
+        );
+        assert!(!app.world().resource::<Session>().campaign.warfare_enabled());
+        click(&mut app, 90., 708.); // Focus
+        click(&mut app, 225., 708.); // Stabilise
+        assert_eq!(
+            app.world().resource::<Session>().campaign.decisions().len(),
+            1
+        );
+        click(&mut app, 90., 708.); // Focus
+        click(&mut app, 355., 708.); // Mediate
+        assert_eq!(
+            app.world().resource::<Session>().campaign.decisions().len(),
+            2
+        );
+        click(&mut app, 175., 667.); // Step
+        assert_eq!(app.world().resource::<Session>().sim().tick(), 1);
+        click(&mut app, 475., 667.); // Replay
+        assert!(app.world().resource::<Session>().replay.is_some());
+        click(&mut app, 225., 708.); // Disabled intervention
+        assert_eq!(
+            app.world().resource::<Session>().campaign.decisions().len(),
+            2
+        );
+        click(&mut app, 674., 667.); // Live
+        assert!(app.world().resource::<Session>().replay.is_none());
+        click(&mut app, 1208., 37.); // Menu
+        click(&mut app, 280., 281.); // Select another draft
+        click(&mut app, 665., 602.); // Resume existing
+        let session = app.world().resource::<Session>();
+        assert_eq!(session.campaign.scenario(), Scenario::Academy);
+        assert_eq!(session.sim().tick(), 1);
+        assert!(!session.running);
+        let nav = app.world().resource::<deck::Deck>().nav;
+        let (world_id, p) = {
+            let graph = app.world().resource::<Session>().sim().graph();
+            graph
+                .universes()
+                .iter()
+                .filter(|u| u.id != session.selected)
+                .find_map(|u| {
+                    let p = nav.project(u.position);
+                    (incursion::presentation::pick_map(p, nav, graph)
+                        == Some(incursion::presentation::MapHit::World(u.id)))
+                    .then_some((u.id, p))
+                })
+                .expect("at least one other visible reality")
+        };
+        click(&mut app, p.x, p.y);
+        assert_eq!(app.world().resource::<Session>().selected, world_id);
+        click(&mut app, 700., 619.); // zoom in
+        assert!(app.world().resource::<deck::Deck>().nav.zoom > nav.zoom);
+        click(&mut app, 778., 619.); // fit map
+        assert_eq!(
+            app.world().resource::<deck::Deck>().nav,
+            incursion::presentation::MapNavigation::default()
         );
     }
 }
