@@ -1,7 +1,7 @@
 //! Versioned, dependency-free event-sourced campaigns. Snapshots are regenerated
 //! from a seed and accepted player commands; arbitrary graph state is never deserialised.
 use crate::{
-    generate, ActionError, Difficulty, GraphError, Intervention, Simulation, Technology,
+    generate, ActionError, Difficulty, GraphError, Intervention, Simulation, Stance, Technology,
     MAX_UNIVERSES,
 };
 use std::{
@@ -13,7 +13,7 @@ use std::{
 };
 
 pub const SAVE_VERSION: u32 = 1;
-pub const RULESET_VERSION: u32 = 5;
+pub const RULESET_VERSION: u32 = 6;
 pub const MAX_SAVE_BYTES: usize = 256 * 1024;
 pub const MAX_DECISIONS: usize = 4096;
 static TEMP_NONCE: AtomicU64 = AtomicU64::new(0);
@@ -80,19 +80,36 @@ pub struct Campaign {
     seed: u64,
     count: usize,
     difficulty: Difficulty,
+    warfare: bool,
     sim: Simulation,
     decisions: Vec<Decision>,
 }
 impl Campaign {
     pub fn new(seed: u64, count: usize, difficulty: Difficulty) -> Result<Self, SaveError> {
+        Self::with_mode(seed, count, difficulty, false)
+    }
+    pub fn with_mode(
+        seed: u64,
+        count: usize,
+        difficulty: Difficulty,
+        warfare: bool,
+    ) -> Result<Self, SaveError> {
         let graph = generate(seed, count)?;
         Ok(Self {
             seed,
             count,
             difficulty,
-            sim: Simulation::with_difficulty(graph, seed, difficulty),
+            warfare,
+            sim: if warfare {
+                Simulation::with_warfare(graph, seed, difficulty)
+            } else {
+                Simulation::with_difficulty(graph, seed, difficulty)
+            },
             decisions: Vec::new(),
         })
+    }
+    pub fn warfare_enabled(&self) -> bool {
+        self.warfare
     }
     pub fn seed(&self) -> u64 {
         self.seed
@@ -134,6 +151,7 @@ impl Campaign {
             self.seed,
             self.count,
             self.difficulty,
+            self.warfare,
             tick,
             &self.decisions[..cutoff],
         )
@@ -142,13 +160,14 @@ impl Campaign {
         seed: u64,
         count: usize,
         difficulty: Difficulty,
+        warfare: bool,
         end: u64,
         decisions: &[Decision],
     ) -> Result<Simulation, SaveError> {
         if end > difficulty.rules().ticks || decisions.len() > MAX_DECISIONS {
             return Err(SaveError::TickOutOfRange);
         }
-        let mut sim = Simulation::with_difficulty(generate(seed, count)?, seed, difficulty);
+        let mut sim = Self::with_mode(seed, count, difficulty, warfare)?.sim;
         for (index, d) in decisions.iter().enumerate() {
             if d.tick < sim.tick() || d.tick > end {
                 return Err(SaveError::Format("decision ordering or tick"));
@@ -183,7 +202,7 @@ impl Campaign {
         if self.decisions.len() > MAX_DECISIONS {
             return Err(SaveError::JournalFull);
         }
-        let mut body=format!("INCURSION-SAVE {SAVE_VERSION} {RULESET_VERSION}\nseed {}\ncount {}\ndifficulty {}\ntick {}\ndecisions {}\n",self.seed,self.count,self.difficulty.name(),self.sim.tick(),self.decisions.len());
+        let mut body=format!("INCURSION-SAVE {SAVE_VERSION} {RULESET_VERSION}\nseed {}\ncount {}\ndifficulty {}\nwarfare {}\ntick {}\ndecisions {}\n",self.seed,self.count,self.difficulty.name(),if self.warfare{ "on" }else{ "off" },self.sim.tick(),self.decisions.len());
         for d in &self.decisions {
             body.push_str(&format!("{} {}\n", d.tick, encode_action(&d.action)));
         }
@@ -217,7 +236,8 @@ impl Campaign {
         }
         let mut lines = body.lines();
         let header = lines.next().ok_or(SaveError::Format("header"))?;
-        if header != format!("INCURSION-SAVE {SAVE_VERSION} {RULESET_VERSION}") {
+        let legacy = header == "INCURSION-SAVE 1 5";
+        if !legacy && header != format!("INCURSION-SAVE {SAVE_VERSION} {RULESET_VERSION}") {
             return Err(SaveError::UnsupportedVersion);
         }
         let seed = parse_num(field(next(&mut lines)?, "seed")?)?;
@@ -228,6 +248,15 @@ impl Campaign {
         let difficulty = field(next(&mut lines)?, "difficulty")?
             .parse::<Difficulty>()
             .map_err(|_| SaveError::Format("difficulty"))?;
+        let warfare = if legacy {
+            false
+        } else {
+            match field(next(&mut lines)?, "warfare")? {
+                "on" => true,
+                "off" => false,
+                _ => return Err(SaveError::Format("warfare mode")),
+            }
+        };
         let end: u64 = parse_num(field(next(&mut lines)?, "tick")?)?;
         if end > difficulty.rules().ticks {
             return Err(SaveError::TickOutOfRange);
@@ -251,14 +280,27 @@ impl Campaign {
         if lines.next().is_some() {
             return Err(SaveError::Format("extra lines"));
         }
-        let sim = Self::reconstruct(seed, count, difficulty, end, &decisions)?;
-        if fingerprint(&sim) != expected_state {
+        let sim = Self::reconstruct(seed, count, difficulty, warfare, end, &decisions)?;
+        let actual = if legacy {
+            // Ruleset 5 had exactly the same non-warfare simulation fields
+            // except for the appended optional warfare field. Verify its
+            // original fingerprint before upgrading the save.
+            let debug = format!("{sim:?}");
+            let prefix = debug
+                .strip_suffix(", warfare: None }")
+                .ok_or(SaveError::StateMismatch)?;
+            checksum(format!("{prefix} }}").as_bytes())
+        } else {
+            fingerprint(&sim)
+        };
+        if actual != expected_state {
             return Err(SaveError::StateMismatch);
         }
         Ok(Self {
             seed,
             count,
             difficulty,
+            warfare,
             sim,
             decisions,
         })
@@ -330,6 +372,9 @@ fn encode_action(action: &Intervention) -> String {
         Intervention::Branch(id) => format!("branch {id}"),
         Intervention::Merge(id, i) => format!("merge {id} {i}"),
         Intervention::PurgeEntropy(id) => format!("purge {id}"),
+        Intervention::Recruit(id) => format!("recruit {id}"),
+        Intervention::Deploy(id, link, units) => format!("deploy {id} {link} {units}"),
+        Intervention::Diplomacy(f, stance) => format!("diplomacy {f} {}", stance.name()),
     }
 }
 fn decode_action(s: &str) -> Result<Intervention, SaveError> {
@@ -356,6 +401,18 @@ fn decode_action(s: &str) -> Result<Intervention, SaveError> {
         "branch" => Intervention::Branch(first),
         "merge" => Intervention::Merge(first, parse_num(next(&mut tokens)?)?),
         "purge" => Intervention::PurgeEntropy(first),
+        "recruit" => Intervention::Recruit(first),
+        "deploy" => Intervention::Deploy(
+            first,
+            parse_num(next(&mut tokens)?)?,
+            parse_num(next(&mut tokens)?)?,
+        ),
+        "diplomacy" => Intervention::Diplomacy(
+            first,
+            next(&mut tokens)?
+                .parse::<Stance>()
+                .map_err(|_| SaveError::Format("stance"))?,
+        ),
         _ => return Err(SaveError::Format("unknown command")),
     };
     if tokens.next().is_some() {
@@ -425,6 +482,11 @@ mod tests {
             Intervention::Branch(10),
             Intervention::Merge(11, 12),
             Intervention::PurgeEntropy(13),
+            Intervention::Recruit(1),
+            Intervention::Deploy(1, 2, 30),
+            Intervention::Diplomacy(1, Stance::War),
+            Intervention::Diplomacy(2, Stance::Alliance),
+            Intervention::Diplomacy(2, Stance::Peace),
         ];
         actions.extend(Technology::ALL.map(|t| Intervention::DirectResearch(14, t)));
         for a in actions {
@@ -438,6 +500,8 @@ mod tests {
             "direct 1 9999",
             "survey 0",
             "merge 1  2",
+            "deploy 1 2 4294967296",
+            "diplomacy 1 neutral",
         ] {
             assert!(decode_action(invalid).is_err());
         }
@@ -465,7 +529,7 @@ mod tests {
             Err(SaveError::StateMismatch) | Err(SaveError::ReplayRejected { .. })
         ));
         assert!(matches!(
-            Campaign::decode(resign(&good.replace("SAVE 1 5", "SAVE 1 99")).as_bytes()),
+            Campaign::decode(resign(&good.replace("SAVE 1 6", "SAVE 1 99")).as_bytes()),
             Err(SaveError::UnsupportedVersion)
         ));
         assert!(matches!(

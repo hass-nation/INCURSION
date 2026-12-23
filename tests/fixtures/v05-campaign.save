@@ -1,0 +1,14 @@
+INCURSION-SAVE 1 5
+seed 42
+count 16
+difficulty standard
+tick 45
+decisions 6
+8 stabilise 4
+16 fund 4
+20 stabilise 1
+23 merge 4 6
+25 purge 4
+42 merge 10 20
+state 1382c4954e9388b2
+checksum db715374777bb423

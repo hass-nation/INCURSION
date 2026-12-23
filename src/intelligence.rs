@@ -1,5 +1,5 @@
 //! Deterministic, non-mutating intelligence projections.
-use crate::{Simulation, Stage, UniverseId};
+use crate::{Simulation, Stage, UniverseId, AUTHORITY};
 
 pub const MAX_INTEL_HORIZON: u64 = 20;
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -12,11 +12,19 @@ pub struct RealityRisk {
     pub critical_links: usize,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WarProjection {
+    pub additional_battles: u64,
+    pub additional_captures: u64,
+    pub authority_territory_delta: i64,
+    pub formations_lost: u64,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IntelReport {
     pub tick: u64,
     pub projected_tick: u64,
     pub projected_loss: u64,
     pub projected_entropy: Option<u16>,
+    pub warfare: Option<WarProjection>,
     pub realities: Vec<RealityRisk>,
 }
 impl IntelReport {
@@ -77,6 +85,21 @@ impl IntelReport {
             projected_tick: future.tick(),
             projected_loss: future.lost_millions().saturating_sub(sim.lost_millions()),
             projected_entropy: future.timeline().map(|t| t.entropy()),
+            warfare: sim
+                .warfare()
+                .zip(future.warfare())
+                .map(|(before, after)| WarProjection {
+                    additional_battles: after.battles() - before.battles(),
+                    additional_captures: after.captures() - before.captures(),
+                    authority_territory_delta: after.controlled(AUTHORITY) as i64
+                        - before.controlled(AUTHORITY) as i64,
+                    formations_lost: after
+                        .factions()
+                        .iter()
+                        .zip(before.factions())
+                        .map(|(a, b)| a.lost - b.lost)
+                        .sum(),
+                }),
             realities,
         }
     }

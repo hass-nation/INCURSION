@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use bevy::window::WindowResolution;
 use incursion::{
     Campaign, CivilEvent, Difficulty, ExpeditionOutcome, Fate, IntelReport, Intervention,
-    ResearchEvent, Simulation, Stage, Technology, TimelineEvent,
+    ResearchEvent, Simulation, Stage, Stance, Technology, TimelineEvent, AUTHORITY,
 };
 
 const SEED: u64 = 42;
@@ -25,7 +25,7 @@ struct Session {
 impl Session {
     fn new() -> Self {
         Self {
-            campaign: Campaign::new(SEED, COUNT, Difficulty::Standard)
+            campaign: Campaign::with_mode(SEED, COUNT, Difficulty::Standard, true)
                 .expect("valid campaign settings"),
             replay: None,
             revision: 0,
@@ -55,6 +55,8 @@ struct RealityLabel(usize);
 #[derive(Component)]
 struct Connection(usize);
 #[derive(Component)]
+struct FleetMarker(u64);
+#[derive(Component)]
 struct Hud;
 #[derive(Resource, Default)]
 struct MapShape {
@@ -78,7 +80,10 @@ fn main() {
             ..default()
         }))
         .add_systems(Startup, setup)
-        .add_systems(Update, (input, advance, sync_map, redraw).chain())
+        .add_systems(
+            Update,
+            (input, advance, sync_map, sync_fleet_markers, redraw).chain(),
+        )
         .run();
 }
 
@@ -141,6 +146,53 @@ fn sync_map(
         ));
     }
 }
+fn faction_color(f: usize) -> Color {
+    match f {
+        0 => Color::srgb(0.22, 0.75, 0.87),
+        1 => Color::srgb(0.93, 0.34, 0.25),
+        _ => Color::srgb(0.74, 0.45, 0.95),
+    }
+}
+fn sync_fleet_markers(
+    mut commands: Commands,
+    session: Res<Session>,
+    mut markers: Query<(Entity, &FleetMarker, &mut Transform, &mut Sprite)>,
+) {
+    let sim = session.sim();
+    let fleets = if session.view == 6 {
+        sim.warfare().map_or(&[][..], |w| w.fleets())
+    } else {
+        &[]
+    };
+    let mut existing = std::collections::BTreeSet::new();
+    let pose = |f: &incursion::Fleet| {
+        let from = location(&sim.graph().universes()[f.from]);
+        let to = location(&sim.graph().universes()[f.to]);
+        let delta = to - from;
+        let progress = (sim.tick().saturating_sub(f.launched) as f32
+            / (f.arrives - f.launched) as f32)
+            .clamp(0.08, 0.92);
+        let pos = from.lerp(to, progress);
+        Transform::from_xyz(pos.x, pos.y, 4.0)
+            .with_rotation(Quat::from_rotation_z(delta.y.atan2(delta.x)))
+    };
+    for (entity, marker, mut transform, mut sprite) in &mut markers {
+        if let Some(f) = fleets.iter().find(|f| f.id == marker.0) {
+            *transform = pose(f);
+            sprite.color = faction_color(f.faction);
+            existing.insert(f.id);
+        } else {
+            commands.entity(entity).despawn();
+        }
+    }
+    for f in fleets.iter().filter(|f| !existing.contains(&f.id)) {
+        commands.spawn((
+            FleetMarker(f.id),
+            Sprite::from_color(faction_color(f.faction), Vec2::new(15., 7.)),
+            pose(f),
+        ));
+    }
+}
 fn setup(mut commands: Commands) {
     commands.spawn(Camera2d);
     commands.spawn((
@@ -167,7 +219,7 @@ fn setup(mut commands: Commands) {
         Transform::from_xyz(435.0, 15.0, 3.0),
     ));
     commands.spawn((
-        Text2d::new("Space  Play/Pause   N  Tick   Left/Right  Reality   Tab  Link   F  View\nS  Stabilise (28)   D  Separate (60)   A  Aid (20)   M  Mediate (15)\nQ/E  Tech   P  Prioritise   U  Auto   G  Grant (24)   X  Survey (30)\nB  Branch (45)   J  Merge (50)   H  Purge (35)   R  Restart\nF5 Save   F9 Load   [ / ] Replay   Esc Live   Y Difficulty (new game)"),
+        Text2d::new("Space  Play/Pause   N  Tick   Left/Right  Reality   Tab  Link   F  View\nS  Stabilise (28)   D  Separate (60)   A  Aid (20)   M  Mediate (15)\nQ/E  Tech   P  Prioritise   U  Auto   G  Grant (24)   X  Survey (30)\nB  Branch (45)   J  Merge (50)   H  Purge (35)   R  Restart\nF5 Save   F9 Load   [ / ] Replay   Esc Live   Y Difficulty   T Warfare (new game)\nC Recruit   V Deploy half   1 Peace   2 Alliance   3 War (selected owner)"),
         TextFont { font_size: 13.0, ..default() },
         TextColor(Color::srgb(0.69, 0.83, 0.9)),
         Transform::from_xyz(-205.0, -344.0, 3.0),
@@ -176,10 +228,11 @@ fn setup(mut commands: Commands) {
 
 fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
     if keys.just_pressed(KeyCode::KeyR) {
-        let campaign = Campaign::new(
+        let campaign = Campaign::with_mode(
             session.campaign.seed(),
             session.campaign.original_count(),
             session.campaign.difficulty(),
+            session.campaign.warfare_enabled(),
         )
         .expect("valid settings");
         let revision = session.revision.wrapping_add(1);
@@ -214,15 +267,33 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
         && session.campaign.simulation().tick() == 0
         && session.campaign.decisions().is_empty()
     {
-        session.campaign = Campaign::new(
+        session.campaign = Campaign::with_mode(
             session.campaign.seed(),
             session.campaign.original_count(),
             session.campaign.difficulty().next(),
+            session.campaign.warfare_enabled(),
         )
         .expect("valid settings");
         session.message = format!("Difficulty: {}", session.campaign.difficulty().name());
         session.running = false;
         session.revision = session.revision.wrapping_add(1);
+    }
+    if keys.just_pressed(KeyCode::KeyT)
+        && session.replay.is_none()
+        && session.campaign.simulation().tick() == 0
+        && session.campaign.decisions().is_empty()
+    {
+        let enabled = !session.campaign.warfare_enabled();
+        session.campaign = Campaign::with_mode(
+            session.campaign.seed(),
+            session.campaign.original_count(),
+            session.campaign.difficulty(),
+            enabled,
+        )
+        .expect("valid settings");
+        session.running = false;
+        session.revision = session.revision.wrapping_add(1);
+        session.message = format!("Warfare: {}", if enabled { "enabled" } else { "disabled" });
     }
     if keys.just_pressed(KeyCode::Escape) && session.replay.take().is_some() {
         session.revision = session.revision.wrapping_add(1);
@@ -271,7 +342,7 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
         session.edge_cursor = (session.edge_cursor + 1) % len;
     }
     if keys.just_pressed(KeyCode::KeyF) {
-        session.view = (session.view + 1) % 6;
+        session.view = (session.view + 1) % 7;
     }
     if keys.just_pressed(KeyCode::KeyQ) {
         session.tech_cursor =
@@ -283,7 +354,35 @@ fn input(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
     if session.replay.is_some() {
         return;
     }
-    let action = if keys.just_pressed(KeyCode::KeyB) {
+    let action = if keys.just_pressed(KeyCode::KeyC) {
+        Some(Intervention::Recruit(session.selected))
+    } else if keys.just_pressed(KeyCode::KeyV) {
+        let units = session
+            .sim()
+            .warfare()
+            .map_or(0, |w| w.territories()[session.selected].garrison / 2);
+        Some(Intervention::Deploy(
+            session.selected,
+            session.target_link(),
+            units,
+        ))
+    } else if keys.just_pressed(KeyCode::Digit1)
+        || keys.just_pressed(KeyCode::Digit2)
+        || keys.just_pressed(KeyCode::Digit3)
+    {
+        let stance = if keys.just_pressed(KeyCode::Digit1) {
+            Stance::Peace
+        } else if keys.just_pressed(KeyCode::Digit2) {
+            Stance::Alliance
+        } else {
+            Stance::War
+        };
+        session
+            .sim()
+            .warfare()
+            .and_then(|w| w.territories()[session.selected].owner)
+            .map(|f| Intervention::Diplomacy(f, stance))
+    } else if keys.just_pressed(KeyCode::KeyB) {
         Some(Intervention::Branch(session.selected))
     } else if keys.just_pressed(KeyCode::KeyJ) {
         Some(Intervention::Merge(session.selected, session.target_link()))
@@ -392,6 +491,14 @@ fn redraw(
         {
             sprite.color = Color::srgb(1.0, 0.12, 0.26);
         }
+        if session.view == 6 {
+            if let Some(w) = session.sim().warfare() {
+                sprite.color = match w.territories()[node.0].owner {
+                    Some(f) => faction_color(f),
+                    None => Color::srgb(0.22, 0.24, 0.29),
+                };
+            }
+        }
         if session.view == 5 && ancestry.contains(&node.0) {
             sprite.color = Color::srgb(0.65, 0.45, 1.0);
         }
@@ -426,8 +533,20 @@ fn redraw(
                 Stage::Critical => Color::srgb(1.0, 0.13, 0.27),
             }
         };
+        let transit = session.view == 6
+            && session
+                .sim()
+                .warfare()
+                .is_some_and(|w| w.fleets().iter().any(|f| f.link == connection.0));
+        if transit && connection.0 != edge_idx {
+            sprite.color = Color::srgb(0.8, 0.9, 1.0);
+        }
         if let Some(size) = &mut sprite.custom_size {
-            size.y = if connection.0 == edge_idx { 4.0 } else { 2.0 };
+            size.y = if connection.0 == edge_idx || transit {
+                4.0
+            } else {
+                2.0
+            };
         }
     }
     let u = &graph.universes()[session.selected];
@@ -446,6 +565,29 @@ fn redraw(
         .events()
         .back()
         .map(|e| match e {
+            incursion::Event::War(e) => match e {
+                incursion::WarEvent::Battle {
+                    universe, winner, ..
+                } => format!("Battle #{universe}: faction {winner}"),
+                incursion::WarEvent::Treaty { a, b, stance } => {
+                    format!("Treaty {a}-{b}: {stance:?}")
+                }
+                incursion::WarEvent::Launched {
+                    fleet, from, to, ..
+                } => format!("Fleet {fleet}: {from} -> {to}"),
+                incursion::WarEvent::FleetEnded { fleet, result, .. } => {
+                    format!("Fleet {fleet}: {result:?}")
+                }
+                incursion::WarEvent::Recruited {
+                    universe, units, ..
+                } => format!("#{universe}: {units} units commissioned"),
+                incursion::WarEvent::Inherited { universe, .. } => {
+                    format!("#{universe}: faction inherited")
+                }
+                incursion::WarEvent::Retired { universe, .. } => {
+                    format!("#{universe}: garrison retired")
+                }
+            },
             incursion::Event::Collapsed { universe, wave } => {
                 format!("Reality {universe} lost / wave {wave}")
             }
@@ -517,10 +659,56 @@ fn redraw(
         })
         .unwrap_or_else(|| "No events recorded".into());
     for mut text in &mut hud {
+        if session.view == 6 {
+            if let Some(w) = session.sim().warfare() {
+                let mut summary = String::new();
+                for (id, f) in w.factions().iter().enumerate() {
+                    summary.push_str(&format!(
+                        "#{} {}\nTerritory {} | Fleet {} | Funds {}\n",
+                        id,
+                        f.name,
+                        w.controlled(id),
+                        w.strength(id),
+                        f.treasury
+                    ));
+                }
+                let world = w.territories()[u.id];
+                let owner = world.owner.map_or("Archived", |f| w.factions()[f].name);
+                let relation = world
+                    .owner
+                    .filter(|&f| f != AUTHORITY)
+                    .map(|f| format!("{:?}", w.pact(AUTHORITY, f).unwrap().stance))
+                    .unwrap_or_else(|| "—".into());
+                let incoming = w.fleets().iter().filter(|v| v.to == u.id).count();
+                let link_fleet = w
+                    .fleets()
+                    .iter()
+                    .find(|v| v.link == edge_idx)
+                    .map(|v| {
+                        format!(
+                            "Fleet {}: {} -> {} / {} units\nETA {} ticks",
+                            v.id,
+                            v.from,
+                            v.to,
+                            v.units,
+                            v.arrives.saturating_sub(session.sim().tick())
+                        )
+                    })
+                    .unwrap_or_else(|| "No fleet in transit".into());
+                **text=format!("WAR ROOM\n\n{status} / TICK {} / ENERGY {}\nBattles {} | Captures {}\n\n{}\nREALITY #{} / {}\nOwner: {}\nGarrison: {} | Incoming: {}\nAuthority treaty: {}\n\nLINK {} <-> {}\n{}\n\n{}",session.sim().tick(),session.sim().energy(),w.battles(),w.captures(),summary,u.id,u.name,owner,world.garrison,incoming,relation,l.a,l.b,link_fleet,session.message);
+            } else {
+                **text = "WAR ROOM\n\nWarfare disabled in this campaign.".into();
+            }
+            continue;
+        }
         if session.view == 4 {
             let r = &intel_cache.as_ref().unwrap().1;
             let mut risks = String::new();
-            for risk in r.realities.iter().take(7) {
+            for risk in r
+                .realities
+                .iter()
+                .take(if r.warfare.is_some() { 5 } else { 7 })
+            {
                 risks.push_str(&format!(
                     "#{:02} {} -> {} | P{}\n",
                     risk.id, risk.stability, risk.minimum_stability, risk.max_pressure
@@ -528,6 +716,9 @@ fn redraw(
                 if let Some(tick) = risk.collapse_tick {
                     risks.push_str(&format!("    Collapse at tick {tick}\n"));
                 }
+            }
+            if let Some(w) = &r.warfare {
+                risks.push_str(&format!("\nWAR FORECAST\nBattles {} | Captures {}\nAuthority territory {:+}\nFleet units lost {}\n",w.additional_battles,w.additional_captures,w.authority_territory_delta,w.formations_lost));
             }
             **text = format!("INTELLIGENCE / {}\n\n{status} / TICK {}\nNo further interventions\nForecast through tick {}\nProjected losses: {}M\nProjected entropy: {:?}\n\nHighest priority realities\nStability -> minimum | pressure\n{}\n{}\n{}",session.campaign.difficulty().name(),r.tick,r.projected_tick,r.projected_loss,r.projected_entropy,risks,latest,session.message);
             continue;

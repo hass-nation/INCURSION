@@ -23,6 +23,13 @@ jobs:
       - run: cargo run --locked --no-default-features --bin incursion-cli -- resume /tmp/incursion-ci.save 15 auto
       - run: cargo run --locked --no-default-features --bin incursion-cli -- replay /tmp/incursion-ci.save 20
       - run: cargo run --locked --no-default-features --bin incursion-cli -- inspect /tmp/incursion-ci.save 0
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- 42 150 warfare
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- 42 150 warfront
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- record-war 42 16 standard 0 /tmp/incursion-war.save observe
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- order /tmp/incursion-war.save diplomacy 1 war
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- resume /tmp/incursion-war.save 30 auto
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- replay /tmp/incursion-war.save 15
+      - run: cargo run --locked --no-default-features --bin incursion-cli -- inspect /tmp/incursion-war.save 0
   client:
     runs-on: ubuntu-latest
     steps:
