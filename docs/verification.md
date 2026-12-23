@@ -61,3 +61,29 @@ resumed to tick 45 (6 decisions) and replayed tick 20; the final state had 17
 living realities and zero million losses. Inspect exposes genealogy separately.
 These are reproducible synthetic simulation results, not a balance claim.
 The graphical client was type-checked, not visually playtested.
+
+## Milestone 6 (0.6)
+
+Local verification: 56 tests passed (45 prior plus five warfare unit tests
+and six warfare integration tests). Formatting and Bevy client type-check
+passed. New coverage includes simultaneous combat, stalemates, route attrition
+and cancellation, diplomatic cooldown/recall/betrayal, physical coupling,
+18 seeded campaigns with exact paired replay and fleet/population accounting,
+branch/merge retirement, a genuine 0.5 save fixture, and non-mutating military
+intelligence. The prior merge test also exercises the warfare-enabled mode.
+
+Seed 42, 16 initial realities, Standard, 150 ticks:
+
+| Mode | Campaign outcome | Battles | Captures | Surviving population (million) | Entropy |
+|---|---|---:|---:|---:|---:|
+| warfare | Defeat (entropy) | 18 | 17 | 51,044 | 1,000 |
+| warfront | Victory | 53 | 39 | 69,660 | 272 |
+
+Both started with 77,395 million simulated people. Capture counts are events
+and may include repeated changes of ownership. One smoke run recorded a
+warfare campaign at tick zero, issued a diplomatic order, resumed to tick 30
+with nine accepted decisions, replayed tick 15 and inspected its genealogy.
+At tick 30 the save had 18 living realities, five battles, three captures,
+and zero population loss. These are deterministic test scenarios, not a
+claim that difficulty or military strategies are balanced. The desktop
+client was type-checked, not visually playtested.

@@ -7,6 +7,7 @@ mod persistence;
 mod research;
 mod simulation;
 mod timeline;
+mod warfare;
 
 pub use civilisation::*;
 pub use generation::generate;
@@ -16,3 +17,4 @@ pub use persistence::*;
 pub use research::*;
 pub use simulation::*;
 pub use timeline::*;
+pub use warfare::*;

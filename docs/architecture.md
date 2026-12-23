@@ -40,3 +40,7 @@ All narrative terms, constants and mechanics are original design choices for thi
 ## CLI intervention baseline
 
 The optional defend policy evaluates doing nothing and every eligible separation or stabilisation, plus aid and mediation candidates in council mode. For each candidate it copies the authoritative world, executes the intervention and forecasts 20 steps with no further actions. The highest-scoring action is chosen only if it improves the no-action forecast. Its score prioritises population loss, living realities, stability, and remaining energy. This is an intentionally simple receding-horizon baseline, not an optimal strategy or a guarantee of improvement on every seed.
+
+## Optional military strategy (0.6)
+
+The warfare layer owns territorial control, fleet and treasury ledgers independent of civic population. It resolves arrivals and military strategy before the physical pressure/damage pass and synchronises lineage identities after branching, mergers and collapses. It is disabled in earlier campaign modes. See [warfare](warfare.md) for precise mechanics and ordering.

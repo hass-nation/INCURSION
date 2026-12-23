@@ -1,8 +1,9 @@
 use crate::{
-    CampaignStatus, CivilEvent, Civilisations, Difficulty, Graph, Research, ResearchError,
-    ResearchEvent, Stage, Technology, Timeline, TimelineError, TimelineEvent, UniverseId, AID_COST,
-    BRANCH_COST, EXPEDITION_COST, MAX_PRESSURE, MAX_STABILITY, MEDIATE_COST, MERGE_COST,
-    PURGE_COST, RESEARCH_GRANT_COST,
+    CampaignStatus, CivilEvent, Civilisations, Difficulty, FactionId, Graph, Research,
+    ResearchError, ResearchEvent, Stage, Stance, Technology, Timeline, TimelineError,
+    TimelineEvent, UniverseId, WarError, WarEvent, Warfare, AID_COST, AUTHORITY, BRANCH_COST,
+    DEPLOY_ENERGY, DIPLOMACY_ENERGY, EXPEDITION_COST, MAX_PRESSURE, MAX_STABILITY, MEDIATE_COST,
+    MERGE_COST, PURGE_COST, RECRUIT_ENERGY, RESEARCH_GRANT_COST,
 };
 use std::collections::VecDeque;
 
@@ -13,6 +14,7 @@ pub const SEPARATE_COST: u32 = 60;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     Civil(CivilEvent),
+    War(WarEvent),
     Research(ResearchEvent),
     Timeline(TimelineEvent),
     StageChanged {
@@ -49,6 +51,9 @@ pub enum Intervention {
     Branch(UniverseId),
     Merge(UniverseId, usize),
     PurgeEntropy(UniverseId),
+    Recruit(UniverseId),
+    Deploy(UniverseId, usize, u32),
+    Diplomacy(FactionId, Stance),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +64,7 @@ pub enum ActionError {
     CivilisationsDisabled,
     Research(ResearchError),
     Timeline(TimelineError),
+    War(WarError),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +77,7 @@ pub struct Simulation {
     civilisations: Option<Civilisations>,
     research: Option<Research>,
     timeline: Option<Timeline>,
+    warfare: Option<Warfare>,
 }
 
 impl Simulation {
@@ -90,6 +97,7 @@ impl Simulation {
             civilisations: None,
             research: None,
             timeline: None,
+            warfare: None,
         }
     }
     /// Enable the political/economic layer while retaining the same physics.
@@ -117,6 +125,23 @@ impl Simulation {
             sim.log(Event::Timeline(e));
         }
         sim
+    }
+    pub fn with_warfare(graph: Graph, seed: u64, difficulty: Difficulty) -> Self {
+        let warfare = Warfare::new(&graph, seed);
+        let mut sim = Self::with_difficulty(graph, seed, difficulty);
+        sim.warfare = Some(warfare);
+        sim
+    }
+    pub fn warfare(&self) -> Option<&Warfare> {
+        self.warfare.as_ref()
+    }
+    fn sync_warfare(&mut self) {
+        if let (Some(w), Some(t)) = (&mut self.warfare, &self.timeline) {
+            let events = w.sync(&self.graph, t);
+            for e in events {
+                self.log(Event::War(e));
+            }
+        }
     }
     pub fn timeline(&self) -> Option<&Timeline> {
         self.timeline.as_ref()
@@ -182,6 +207,34 @@ impl Simulation {
         if self.campaign_finished() {
             return Err(ActionError::Timeline(TimelineError::Finished));
         }
+        let war_cost = match action {
+            Intervention::Recruit(_) => Some(RECRUIT_ENERGY),
+            Intervention::Deploy(..) => Some(DEPLOY_ENERGY),
+            Intervention::Diplomacy(..) => Some(DIPLOMACY_ENERGY),
+            _ => None,
+        };
+        if let Some(cost) = war_cost {
+            let w = self
+                .warfare
+                .as_mut()
+                .ok_or(ActionError::War(WarError::Disabled))?;
+            if self.energy < cost {
+                return Err(ActionError::InsufficientEnergy);
+            }
+            let event = match action {
+                Intervention::Recruit(id) => w.recruit(&self.graph, AUTHORITY, id),
+                Intervention::Deploy(id, link, units) => {
+                    w.deploy(&self.graph, AUTHORITY, id, link, units, self.tick)
+                }
+                Intervention::Diplomacy(f, stance) => w.diplomacy(AUTHORITY, f, stance, self.tick),
+                _ => unreachable!(),
+            }
+            .map_err(ActionError::War)?;
+            self.energy -= cost;
+            self.log(Event::War(event));
+            self.sync_warfare();
+            return Ok(());
+        }
         let timeline_action = match action {
             Intervention::Branch(_) => Some(BRANCH_COST),
             Intervention::Merge(_, _) => Some(MERGE_COST),
@@ -218,10 +271,16 @@ impl Simulation {
                 self.log(Event::Timeline(e));
             }
             self.close_inactive_treaties();
+            self.sync_warfare();
             return Ok(());
         }
         let event = match action {
-            Intervention::Branch(_) | Intervention::Merge(_, _) | Intervention::PurgeEntropy(_) => {
+            Intervention::Recruit(_)
+            | Intervention::Deploy(..)
+            | Intervention::Diplomacy(..)
+            | Intervention::Branch(_)
+            | Intervention::Merge(_, _)
+            | Intervention::PurgeEntropy(_) => {
                 unreachable!()
             }
             Intervention::AutoResearch(id) => {
@@ -357,6 +416,7 @@ impl Simulation {
         };
         self.log(event);
         self.close_inactive_treaties();
+        self.sync_warfare();
         Ok(())
     }
 
@@ -378,6 +438,7 @@ impl Simulation {
                 self.log(Event::Timeline(e));
             }
         }
+        self.sync_warfare();
         for u in &mut self.graph.universes {
             if !u.collapsed {
                 u.phase = (u.phase + u.drift).rem_euclid(1000);
@@ -406,7 +467,15 @@ impl Simulation {
             })
             .collect();
         let n = self.graph.universes.len();
-        let mut damage = vec![0u32; n];
+        let mut damage = if let Some(w) = &mut self.warfare {
+            let (events, damage) = w.step(&self.graph, self.tick);
+            for e in events {
+                self.log(Event::War(e));
+            }
+            damage
+        } else {
+            vec![0u32; n]
+        };
         let mut stages = Vec::new();
         for (index, l) in self.graph.links.iter_mut().enumerate() {
             let a = &self.graph.universes[l.a];
@@ -426,7 +495,11 @@ impl Simulation {
                 + self
                     .timeline
                     .as_ref()
-                    .map_or(0, |t| t.pressure_bias(l.a, l.b));
+                    .map_or(0, |t| t.pressure_bias(l.a, l.b))
+                + self
+                    .warfare
+                    .as_ref()
+                    .map_or(0, |w| w.pressure_bias(l.a, l.b, index));
             l.pressure = (i32::from(l.pressure) + change).clamp(0, i32::from(MAX_PRESSURE)) as u16;
             let new = l.stage();
             if old != new {
@@ -463,6 +536,7 @@ impl Simulation {
                 self.log(Event::Timeline(e));
             }
         }
+        self.sync_warfare();
     }
 
     /// Each frontier collapses simultaneously. Each severed edge shocks a still-live
@@ -563,35 +637,54 @@ mod timeline_integration_tests {
             ],
         )
         .unwrap();
-        let mut sim = Simulation::with_timelines(g, 42);
-        sim.research
-            .as_mut()
-            .unwrap()
-            .unlock_for_test(0, Technology::PhaseAnchors);
-        let c = sim.civilisations.as_mut().unwrap();
-        c.mediate(0);
-        c.mediate(0);
-        c.step(&mut sim.graph, 1);
-        sim.intervene(Intervention::Merge(0, 0)).unwrap();
-        assert_eq!(sim.energy(), 90 - MERGE_COST);
-        assert_eq!(sim.lost_millions(), 0);
-        assert_eq!(sim.living(), 2);
-        assert_eq!(sim.graph().universes()[1].population_millions, 0);
-        assert_eq!(
-            sim.timeline().unwrap().records()[1].fate,
-            Fate::Merged { tick: 0, into: 0 }
-        );
-        sim.step();
-        assert_eq!(sim.lost_millions(), 0);
-        assert_eq!(
-            sim.timeline().unwrap().survivor_population(sim.graph()),
-            3000
-        );
-        let old = sim.clone();
-        assert_eq!(
-            sim.intervene(Intervention::Merge(0, 0)),
-            Err(ActionError::InsufficientEnergy)
-        );
-        assert_eq!(sim, old);
+        for warfare in [false, true] {
+            let mut sim = if warfare {
+                Simulation::with_warfare(g.clone(), 42, Difficulty::Standard)
+            } else {
+                Simulation::with_timelines(g.clone(), 42)
+            };
+            let archived = sim.warfare().map(|w| w.territories()[1]);
+            sim.research
+                .as_mut()
+                .unwrap()
+                .unlock_for_test(0, Technology::PhaseAnchors);
+            let c = sim.civilisations.as_mut().unwrap();
+            c.mediate(0);
+            c.mediate(0);
+            c.step(&mut sim.graph, 1);
+            sim.intervene(Intervention::Merge(0, 0)).unwrap();
+            assert_eq!(sim.energy(), 90 - MERGE_COST);
+            assert_eq!(sim.lost_millions(), 0);
+            if let Some(old) = archived {
+                let w = sim.warfare().unwrap();
+                assert_eq!(w.territories()[1].owner, None);
+                assert_eq!(w.territories()[1].garrison, 0);
+                assert_eq!(
+                    w.factions()[old.owner.unwrap()].lost,
+                    u64::from(old.garrison)
+                );
+                for (f, p) in w.factions().iter().enumerate() {
+                    assert_eq!(p.commissioned, p.lost + w.strength(f));
+                }
+            }
+            assert_eq!(sim.living(), 2);
+            assert_eq!(sim.graph().universes()[1].population_millions, 0);
+            assert_eq!(
+                sim.timeline().unwrap().records()[1].fate,
+                Fate::Merged { tick: 0, into: 0 }
+            );
+            sim.step();
+            assert_eq!(sim.lost_millions(), 0);
+            assert_eq!(
+                sim.timeline().unwrap().survivor_population(sim.graph()),
+                3000
+            );
+            let old = sim.clone();
+            assert_eq!(
+                sim.intervene(Intervention::Merge(0, 0)),
+                Err(ActionError::InsufficientEnergy)
+            );
+            assert_eq!(sim, old);
+        }
     }
 }

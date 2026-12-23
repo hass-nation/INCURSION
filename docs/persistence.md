@@ -1,4 +1,4 @@
-# Campaign command and persistence (0.5)
+# Campaign command and persistence (0.5–0.6)
 
 ## Authoritative state and replay
 
@@ -17,8 +17,8 @@ even while inspecting a historical snapshot.
 
 ## Save format
 
-UTF-8, LF-terminated text, format version 1, ruleset 5. Fixed header and fields:
-seed, original universe count, difficulty name, final tick, number of decisions,
+UTF-8, LF-terminated text, format version 1, ruleset 6. Fixed header and fields:
+seed, original universe count, difficulty name, warfare on/off, final tick, number of decisions,
 then one `tick command arguments` row per decision. The final two rows are
 `state` and `checksum`, each a 16-digit hexadecimal FNV-1a value. The state
 fingerprint covers the entire reconstructed simulation's Rust Debug representation;
@@ -35,7 +35,7 @@ a uniquely named sibling temporary file before renaming it over the destination;
 the containing directory is not fsynced, so this is not a guarantee of recovery
 after power failure. Concurrent writers are last-successful-rename wins.
 Ruleset changes (including changes to Debug representation or command semantics)
-require a version bump; no migration or arbitrary custom-graph import exists.
+require a version bump. Ruleset 5 saves verify their original fingerprint and load with warfare disabled; saving upgrades them to ruleset 6. Other unsupported rulesets are rejected. No arbitrary custom-graph import exists.
 
 ## Difficulty
 
@@ -86,4 +86,4 @@ uses the existing forecasting controller. Resume replaces the given save
 only after successful load and advancement. Replay and inspect never write.
 The desktop supports F5/F9 quicksave/restore in the working directory, brackets
 to move five ticks backward/forward, Escape to return live, Y to cycle difficulty
-at tick zero before any accepted command, and F for six telemetry views.
+at tick zero before any accepted command, and F for seven telemetry views. See [warfare](warfare.md) for additional commands and the military ruleset.

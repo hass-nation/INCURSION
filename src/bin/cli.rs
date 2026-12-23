@@ -1,4 +1,6 @@
-use incursion::{generate, Campaign, IntelReport, Intervention, Simulation, Stage};
+use incursion::{
+    generate, Campaign, Difficulty, IntelReport, Intervention, Simulation, Stage, Stance, AUTHORITY,
+};
 
 fn forecast(sim: &Simulation) -> i64 {
     let mut future = sim.clone();
@@ -20,7 +22,10 @@ fn forecast(sim: &Simulation) -> i64 {
             incursion::CampaignStatus::Defeat(_) => -2_000_000,
             _ => 0,
         };
-        return survivors * 100 + stability / living * 20
+        let strategic = future.warfare().map_or(0, |w| {
+            w.controlled(AUTHORITY) as i64 * 500 + w.strength(AUTHORITY) as i64 * 3
+        });
+        return strategic + survivors * 100 + stability / living * 20
             - i64::from(t.entropy()) * 100
             - t.critical_links(future.graph()) as i64 * 2000
             + i64::from(future.energy()) * 40
@@ -126,10 +131,41 @@ fn choose_action(sim: &Simulation) -> Option<Intervention> {
             .map(|u| Intervention::Branch(u.id));
         purge.into_iter().chain(merge).chain(branch)
     });
+    let mut war_candidates = Vec::new();
+    if let Some(w) = sim.warfare() {
+        for (id, t) in w.territories().iter().enumerate() {
+            if t.owner != Some(AUTHORITY) {
+                continue;
+            }
+            if w.recruit_eligibility(sim.graph(), AUTHORITY, id).is_ok() {
+                war_candidates.push(Intervention::Recruit(id));
+            }
+            let units = t.garrison.saturating_sub(12);
+            if units >= 12 {
+                for &link in sim.graph().incident_links(id).unwrap() {
+                    if w.deploy_eligibility(sim.graph(), AUTHORITY, id, link, units)
+                        .is_ok()
+                    {
+                        war_candidates.push(Intervention::Deploy(id, link, units));
+                    }
+                }
+            }
+        }
+        for f in 1..w.factions().len() {
+            for stance in [Stance::Peace, Stance::Alliance, Stance::War] {
+                if w.diplomacy_eligibility(AUTHORITY, f, stance, sim.tick())
+                    .is_ok()
+                {
+                    war_candidates.push(Intervention::Diplomacy(f, stance));
+                }
+            }
+        }
+    }
     for action in candidates
         .chain(civic_candidates)
         .chain(research_candidates)
         .chain(timeline_candidates)
+        .chain(war_candidates)
     {
         let mut trial = sim.clone();
         if trial.intervene(action.clone()).is_ok() {
@@ -153,15 +189,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if matches!(
         args.first().map(String::as_str),
-        Some("record" | "resume" | "replay" | "inspect")
+        Some("record" | "record-war" | "resume" | "replay" | "inspect" | "order")
     ) {
         return campaign_command(&args);
     }
     if args.iter().any(|a| a == "--help") || args.len() > 3 {
         println!(
-            "incursion-cli [seed] [ticks] [observe|defend|civilisations|council|frontier|director|timeline|campaign]"
+            "incursion-cli [seed] [ticks] [observe|defend|civilisations|council|frontier|director|timeline|campaign|warfare|warfront]"
         );
-        println!("record <seed> <count> <difficulty> <ticks> <file> [auto|observe]\nresume <file> <ticks> [auto|observe]\nreplay <file> <tick>\ninspect <file> [universe-id]");
+        println!("record / record-war <seed> <count> <difficulty> <ticks> <file> [auto|observe]\nresume <file> <ticks> [auto|observe]\nreplay <file> <tick>\ninspect <file> [universe-id]\norder <file> recruit <world> | deploy <world> <link> <units> | diplomacy <faction> <peace|alliance|war>");
         return Ok(());
     }
     let seed = args.first().map(|a| a.parse()).transpose()?.unwrap_or(42);
@@ -175,15 +211,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "frontier" => (false, true, true, false),
         "director" => (true, true, true, false),
         "timeline"=>(false,true,true,true),
-        "campaign"=>(true,true,true,true),
+        "campaign" | "warfront"=>(true,true,true,true),
+        "warfare"=>(false,true,true,true),
         _ => {
             return Err(
-                "expected observe, defend, civilisations, council, frontier, director, timeline or campaign".into(),
+                "expected observe, defend, civilisations, council, frontier, director, timeline, campaign, warfare or warfront".into(),
             )
         }
     };
     let graph = generate(seed, 16)?;
-    let mut sim = if timeline {
+    let mut sim = if matches!(mode, "warfare" | "warfront") {
+        Simulation::with_warfare(graph, seed, Difficulty::Standard)
+    } else if timeline {
         Simulation::with_timelines(graph, seed)
     } else if research {
         Simulation::with_research(graph)
@@ -257,6 +296,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(t) = sim.timeline() {
         println!("Timeline: {:?} | tick {} | entropy {} | {} branches | {} merges | {} crises | survivors {} / {} million | {} critical links", t.status(),sim.tick(),t.entropy(),t.branches(),t.mergers(),t.crises(),t.survivor_population(sim.graph()),t.initial_population(),t.critical_links(sim.graph()));
     }
+    war_report(&sim);
     Ok(())
 }
 
@@ -283,19 +323,58 @@ fn advance_campaign(
     }
     Ok(())
 }
+fn war_report(sim: &Simulation) {
+    if let Some(w) = sim.warfare() {
+        println!(
+            "Warfare: {} battles | {} captures | {} fleets in transit",
+            w.battles(),
+            w.captures(),
+            w.fleets().len()
+        );
+        for (f, power) in w.factions().iter().enumerate() {
+            println!("Faction {f}: {} | {} territories | {} fleet units | treasury {} | commissioned {} | lost {}",power.name,w.controlled(f),w.strength(f),power.treasury,power.commissioned,power.lost);
+            for other in f + 1..w.factions().len() {
+                println!(
+                    "  Treaty {f}-{other}: {:?}",
+                    w.pact(f, other).unwrap().stance
+                );
+            }
+        }
+        for fleet in w.fleets().iter().take(10) {
+            println!(
+                "  Fleet #{} faction {}: {} -> {} / {} units / ETA {}",
+                fleet.id, fleet.faction, fleet.from, fleet.to, fleet.units, fleet.arrives
+            );
+        }
+        for (id, world) in w.territories().iter().enumerate() {
+            if let Some(f) = world.owner {
+                println!("  Reality #{id}: faction {f} | {} garrison", world.garrison);
+            }
+        }
+    }
+}
 fn report(sim: &Simulation) {
     let r = IntelReport::forecast(sim, 8);
     println!("Tick {} | living {} | energy {} | lost {}M | forecast through tick {}: +{}M lost, entropy {:?}",
         sim.tick(), sim.living(), sim.energy(), sim.lost_millions(), r.projected_tick, r.projected_loss, r.projected_entropy);
+    if let Some(w) = &r.warfare {
+        println!("War forecast: {} battles | {} captures | Authority territory {:+} | {} formations lost",w.additional_battles,w.additional_captures,w.authority_territory_delta,w.formations_lost);
+    }
     for risk in r.realities.iter().take(8) {
         println!("Reality {} | stability {} -> minimum {} | pressure {} | critical links {} | collapse {:?}",
             risk.id,risk.stability,risk.minimum_stability,risk.max_pressure,risk.critical_links,risk.collapse_tick);
     }
+    war_report(sim);
 }
 fn campaign_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     match (args[0].as_str(), args.len()) {
-        ("record", 6 | 7) => {
-            let mut c = Campaign::new(args[1].parse()?, args[2].parse()?, args[3].parse()?)?;
+        ("record" | "record-war", 6 | 7) => {
+            let mut c = Campaign::with_mode(
+                args[1].parse()?,
+                args[2].parse()?,
+                args[3].parse()?,
+                args[0] == "record-war",
+            )?;
             advance_campaign(&mut c, args[4].parse()?, args.get(6))?;
             c.save(&args[5])?;
             println!(
@@ -303,6 +382,20 @@ fn campaign_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                 c.decisions().len(),
                 c.fingerprint()
             );
+            report(c.simulation());
+        }
+        ("order", 4 | 5 | 6) => {
+            let action = match (args[2].as_str(), args.len()) {
+                ("recruit", 4) => Intervention::Recruit(args[3].parse()?),
+                ("deploy", 6) => {
+                    Intervention::Deploy(args[3].parse()?, args[4].parse()?, args[5].parse()?)
+                }
+                ("diplomacy", 5) => Intervention::Diplomacy(args[3].parse()?, args[4].parse()?),
+                _ => return Err("invalid order; use --help".into()),
+            };
+            let mut c = Campaign::load(&args[1])?;
+            c.intervene(action).map_err(|e| format!("{e:?}"))?;
+            c.save(&args[1])?;
             report(c.simulation());
         }
         ("resume", 3 | 4) => {
