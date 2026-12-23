@@ -2,7 +2,7 @@
 
 **Every reality has a fault line.** An original strategy simulation about an interdimensional authority trying to keep interconnected realities alive.
 
-INCURSION 1.1 alpha introduces procedural cultural identities, evolving incidents, four research capstones and distinct rival personalities atop the calibrated Alpha simulation. Classic and Alpha saves remain compatible. Universes drift out of alignment, shared links accumulate pressure, and a dying universe can send destructive shocks through its neighbours. Limited energy forces you to choose which connections to sever and which realities to stabilise.
+INCURSION 1.2 alpha introduces constructible dimensional infrastructure, resource-funded queues, upgrades, maintenance and inter-universe supply corridors atop Chronicles. Classic, Alpha and Chronicles saves remain compatible. Universes drift out of alignment, shared links accumulate pressure, and a dying universe can send destructive shocks through its neighbours. Limited energy forces you to choose which connections to sever and which realities to stabilise.
 
 ## Run
 
@@ -32,11 +32,11 @@ cargo run --release --features client --bin incursion
 
 For original ambient audio and event cues, use `--features client-audio` instead (Linux also requires `libasound2-dev`).
 
-The desktop opens to Academy on Story difficulty with the Chronicles profile. Choose Academy to learn the controls, Fracture for a resonance crisis, Exodus for evacuation, Cold War for territorial conflict, or Sandbox for open survival. Choose the difficulty, seed, universe count and compatible warfare mode before launching. The campaign starts paused. Open Intelligence for eight-tick counterfactual advice and explicitly apply a recommendation with Z. Complete Academy and select Next campaign in the menu to prepare Fracture. See [alpha guide](docs/alpha.md) and [Chronicles guide](docs/chronicles.md).
+The desktop opens to Academy on Story difficulty with the Infrastructure profile. Choose Academy to learn the controls, Fracture for a resonance crisis, Exodus for evacuation, Cold War for territorial conflict, or Sandbox for open survival. Choose the difficulty, seed, universe count and compatible warfare mode before launching. The campaign starts paused. Open Intelligence for eight-tick counterfactual advice and explicitly apply a recommendation with Z. Complete Academy and select Next campaign in the menu to prepare Fracture. See [alpha guide](docs/alpha.md) and [Chronicles guide](docs/chronicles.md) and [infrastructure guide](docs/infrastructure.md).
 
-Left-click a reality or connection to select it; right-drag to pan, scroll to zoom, and click **Fit map** to reset the viewport. The eight tabs expose physics, civilisation, research, timelines, intelligence, archive, warfare and campaign information. The contextual command row and run/step/save/replay controls use the same validated commands as the keyboard. Press F10 or Escape to open the pause menu (Escape returns to live when in replay).
+Left-click a reality or connection to select it; right-drag to pan, scroll to zoom, and click **Fit map** to reset the viewport. Nine tabs expose physics, civilisation, research, timelines, intelligence, archive, warfare, campaign information and infrastructure. The contextual command row and run/step/save/replay controls use the same validated commands as the keyboard. Press F10 or Escape to open the pause menu (Escape returns to live when in replay).
 
-Existing headless modes and save/replay rules remain compatible. Managed slots replace the desktop quicksave; import any old quicksave explicitly with the CLI. The [alpha balance report](docs/balance-alpha.md) records 12,600 held-out policy/profile trials. Classic and Alpha remain selectable; Chronicles saves use ruleset 9. See [client architecture and controls](docs/client.md) for the presentation layer and [verification](docs/verification.md) for test status.
+Existing headless modes and save/replay rules remain compatible. Managed slots replace the desktop quicksave; import any old quicksave explicitly with the CLI. The [alpha balance report](docs/balance-alpha.md) records 12,600 held-out policy/profile trials. Classic (7), Alpha (8) and Chronicles (9) remain selectable; Infrastructure saves use ruleset 10. See [client architecture and controls](docs/client.md) for the presentation layer and [verification](docs/verification.md) for test status.
 
 | Key | Action |
 |---|---|
@@ -48,7 +48,7 @@ Existing headless modes and save/replay rules remain compatible. Managed slots r
 | D | Separate a non-quiet connection permanently; costs 60 energy |
 | A | Deliver supplies and cohesion aid (20 energy) |
 | M | Mediate selected connection (+35 trust, 15 energy) |
-| F | Cycle physics, civilisation, research, timeline, intelligence, Archive, War Room and Campaign |
+| F | Cycle physics, civilisation, research, timeline, intelligence, Archive, War Room, Campaign and Build |
 | Q / E | Select technology |
 | P / U | Prioritise selected technology / restore autonomous research |
 | G | Grant up to 35 insight (24 energy) |
@@ -66,6 +66,7 @@ Existing headless modes and save/replay rules remain compatible. Managed slots r
 | I | Focus current incident in Archive, or scripted crisis / targeted mission elsewhere |
 | Z | Apply current Intelligence advice (paused live view only) |
 | L / K | Protect / exploit pending Archive incident or scripted crisis |
+| Build tab Q/E, B/U/H/X | Select facility, build/upgrade/repair/cancel |
 | C | Recruit 12 formations (12 energy, 24 treasury) |
 | V | Deploy half the selected owned garrison along selected link (8 energy) |
 | 1 / 2 / 3 | Peace / Alliance / War with selected faction (15 energy) |
@@ -75,6 +76,7 @@ Cyan/green realities are healthy; redder ones are unstable; grey ones are collap
 ## Code map
 
 - `src/story.rs`: scenario setup, chapter goals, crisis decisions, narrative endings.
+- `src/infrastructure.rs`: construction queues, local investment/upkeep, damage, upgrades, deterministic relay logistics.
 - `src/warfare.rs`: weighted territory assignment, fleet transit, symmetric faction treaties, military AI and battles.
 - `src/persistence.rs`: versioned deterministic save, validation and decision replay.
 - `src/intelligence.rs`: non-mutating conditional forecasts and risk ranking.

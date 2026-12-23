@@ -194,6 +194,7 @@ fn choose_action(sim: &Simulation) -> Option<Intervention> {
         .chain(timeline_candidates)
         .chain(war_candidates)
         .chain(story_candidates)
+        .chain(incursion::advisor::infrastructure_candidates(sim))
         .chain(
             sim.chronicle()
                 .and_then(|c| c.pending())
@@ -245,6 +246,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 | "story"
                 | "alpha"
                 | "chronicles"
+                | "infrastructure"
                 | "resume"
                 | "replay"
                 | "inspect"
@@ -257,8 +259,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!(
             "incursion-cli [seed] [ticks] [observe|defend|civilisations|council|frontier|director|timeline|campaign|warfare|warfront]"
         );
-        println!("story / alpha / chronicles <scenario> <seed> <count> <difficulty> <ticks> <file> [auto|observe|triage|advisor]\nrecord / record-war <seed> <count> <difficulty> <ticks> <file> [auto|observe]\nresume <file> <ticks> [auto|observe]\nreplay <file> <tick>\ninspect <file> [universe-id]\norder <file> recruit <world> | deploy <world> <link> <units> | diplomacy <faction> <peace|alliance|war> | crisis <id> <protect|exploit> | incident <id> <protect|exploit> | stabilise <world> | mediate <link> | fund <world>");
-        println!("audit <first-seed> <seed-count> <worlds> <workers> <csv-file> [classic|alpha]\nadvise <save-file>\nslots list | import/export/recover <slot> <file>\nstats <save-file>");
+        println!("story / alpha / chronicles / infrastructure <scenario> <seed> <count> <difficulty> <ticks> <file> [auto|observe|triage|advisor]\nrecord / record-war <seed> <count> <difficulty> <ticks> <file> [auto|observe]\nresume <file> <ticks> [auto|observe]\nreplay <file> <tick>\ninspect <file> [universe-id]\norder <file> recruit <world> | deploy <world> <link> <units> | diplomacy <faction> <peace|alliance|war> | crisis <id> <protect|exploit> | incident <id> <protect|exploit> | stabilise <world> | mediate <link> | fund <world> | build/upgrade/repair-installation/cancel-construction <world> <anchor|bastion|laboratory|relay>");
+        println!("audit <first-seed> <seed-count> <worlds> <workers> <csv-file> [classic|alpha|chronicles|infrastructure]\nadvise <save-file>\nslots list | import/export/recover <slot> <file>\nstats <save-file>");
         return Ok(());
     }
     let seed = args.first().map(|a| a.parse()).transpose()?.unwrap_or(42);
@@ -473,6 +475,17 @@ fn report(sim: &Simulation) {
     }
     war_report(sim);
     story_report(sim);
+    if let Some(i) = sim.infrastructure() {
+        let ledger = i.ledger();
+        println!("Infrastructure: {} queued / {} completed / {} cancelled / {} destroyed / {} supply delivered",ledger.queued,ledger.completed,ledger.cancelled,ledger.destroyed,ledger.delivered);
+        println!(
+            "Build spending: {} energy / {} supplies / {} credits; upkeep {} credits",
+            ledger.construction_energy,
+            ledger.construction_supplies,
+            ledger.construction_credits,
+            ledger.upkeep_credits
+        );
+    }
     if let Some(c) = sim.chronicle() {
         println!(
             "Chronicles: {} identities, {} incidents",
@@ -499,7 +512,7 @@ fn report(sim: &Simulation) {
 }
 fn campaign_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     match (args[0].as_str(), args.len()) {
-        ("story" | "alpha" | "chronicles", 7 | 8) => {
+        ("story" | "alpha" | "chronicles" | "infrastructure", 7 | 8) => {
             let scenario: Scenario = args[1].parse()?;
             let mut c = Campaign::with_profile(
                 args[2].parse()?,
@@ -509,6 +522,7 @@ fn campaign_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                 scenario,
                 match args[0].as_str() {
                     "chronicles" => BalanceProfile::Chronicles,
+                    "infrastructure" => BalanceProfile::Infrastructure,
                     "alpha" => BalanceProfile::Alpha,
                     _ => BalanceProfile::Classic,
                 },
@@ -539,6 +553,14 @@ fn campaign_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                 ("stabilise", 4) => Intervention::Stabilise(args[3].parse()?),
                 ("mediate", 4) => Intervention::Mediate(args[3].parse()?),
                 ("fund", 4) => Intervention::FundResearch(args[3].parse()?),
+                ("build", 5) => Intervention::Build(args[3].parse()?, args[4].parse()?),
+                ("upgrade", 5) => Intervention::Upgrade(args[3].parse()?, args[4].parse()?),
+                ("repair-installation", 5) => {
+                    Intervention::RepairInstallation(args[3].parse()?, args[4].parse()?)
+                }
+                ("cancel-construction", 5) => {
+                    Intervention::CancelConstruction(args[3].parse()?, args[4].parse()?)
+                }
                 ("incident", 5) => {
                     Intervention::ResolveIncident(args[3].parse()?, args[4].parse()?)
                 }
@@ -588,6 +610,25 @@ fn campaign_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                     t.children(id).unwrap(),
                     t.successor_chain(id).unwrap()
                 );
+                if let Some(i) = c.simulation().infrastructure() {
+                    let site = &i.sites()[id];
+                    for k in incursion::InstallationKind::ALL {
+                        println!(
+                            "{}: {:?} | {}",
+                            k.name(),
+                            site.installation(k),
+                            k.description()
+                        );
+                    }
+                    for p in site.queue() {
+                        println!(
+                            "Queued {} L{}: {} ticks remaining",
+                            p.kind.name(),
+                            p.target_level,
+                            p.remaining
+                        );
+                    }
+                }
                 if let Some(identity) = c
                     .simulation()
                     .chronicle()

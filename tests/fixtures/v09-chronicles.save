@@ -1,0 +1,12 @@
+INCURSION-SAVE 1 9
+seed 42
+count 16
+difficulty story
+warfare off
+scenario sandbox
+tick 24
+decisions 2
+0 separate 14
+12 incident 0 protect
+state ef5f80b5d1df77c2
+checksum b186442462c0ec6a

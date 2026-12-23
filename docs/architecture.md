@@ -97,3 +97,20 @@ by MAX_UNIVERSES. Incident pressure lookup is O(12) per edge. All additional
 state is fingerprinted in ruleset 9 and replayed from the same seed and commands.
 Rulesets 7 and 8 retain historical debug fingerprints through a version-specific
 projection. See [Chronicles](chronicles.md) for concrete mechanics and controls.
+
+## Ruleset 10: Interdimensional infrastructure
+
+An optional world-indexed Infrastructure state is appended to Simulation.
+It extends alongside topology, retires destroyed slots on collapse/merge
+and never copies installation state during branching. After timeline and
+story pre-tick phases, advance the queue head, fund upkeep from local credits
+and dispatch frozen-stock relay supplies before civic and research phases.
+Lab insight enters existing research; powered anchor/bastion effects enter
+the existing simultaneous pressure/damage and wave shock computations.
+After each damage phase, apply aggregated world damage to each installation.
+Cancelled jobs and destroyed assets are accounted for exactly once. The
+construction ledger invariant is queued = completed + cancelled + pending;
+refunds never exceed investment. Work and storage are bounded by four slots,
+two queued projects per world, O(V+E) per ordinary tick and the existing
+bounded cascade waves. Old rulesets omit the absent field from their historical
+fingerprints. Full rules and controls: [infrastructure](infrastructure.md).

@@ -60,6 +60,19 @@ jobs:
           cargo run --release --locked --bin incursion-cli -- audit 130000 100 16 1 /tmp/chronicles-serial.csv chronicles
           cargo run --release --locked --bin incursion-cli -- audit 130000 100 16 4 /tmp/chronicles-parallel.csv chronicles
           cmp /tmp/chronicles-serial.csv /tmp/chronicles-parallel.csv
+      - name: Infrastructure build, repair and deterministic audit
+        run: |
+          cargo run --locked --bin incursion-cli -- infrastructure sandbox 42 16 story 0 /tmp/infra.save observe
+          cargo run --locked --bin incursion-cli -- order /tmp/infra.save build 8 anchor
+          cargo run --locked --bin incursion-cli -- order /tmp/infra.save build 8 relay
+          cargo run --locked --bin incursion-cli -- order /tmp/infra.save cancel-construction 8 relay
+          cargo run --locked --bin incursion-cli -- resume /tmp/infra.save 4 observe
+          cargo run --locked --bin incursion-cli -- order /tmp/infra.save repair-installation 8 anchor
+          cargo run --locked --bin incursion-cli -- inspect /tmp/infra.save 8
+          cargo run --locked --bin incursion-cli -- replay /tmp/infra.save 2
+          cargo run --release --locked --bin incursion-cli -- audit 150000 100 16 1 /tmp/infra-serial.csv infrastructure
+          cargo run --release --locked --bin incursion-cli -- audit 150000 100 16 4 /tmp/infra-parallel.csv infrastructure
+          cmp /tmp/infra-serial.csv /tmp/infra-parallel.csv
       - name: Managed save smoke test
         env:
           INCURSION_DATA_DIR: /tmp/incursion-managed

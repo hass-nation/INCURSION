@@ -1,7 +1,7 @@
 # Universe Chronicles (1.1.0-alpha.1)
 
 Chronicles is ruleset 9, an opt-in simulation profile and the default of
-new desktop campaigns. Alpha (8) and Classic (7) remain selectable and
+v1.1 desktop campaigns. v1.2 defaults to Infrastructure, which extends it. Alpha (8) and Classic (7) remain selectable and
 unchanged. All three profiles use the same original universe graph.
 The Chronicles profile inherits the Alpha physics and objectives.
 
